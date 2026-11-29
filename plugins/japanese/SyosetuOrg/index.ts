@@ -1,4 +1,3 @@
-import { defaultCover } from '@libs/defaultCover';
 import { fetchApi } from '@libs/fetch';
 import { Filters, FilterTypes } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
@@ -546,7 +545,6 @@ class SyosetuOrgPlugin extends NekoriBasePlugin {
       novels.push({
         name,
         path: this.formatNovelPath(ref.id, ref.isR18),
-        cover: defaultCover,
       });
     };
 
@@ -1144,7 +1142,7 @@ class SyosetuOrgPlugin extends NekoriBasePlugin {
       /^https?:\/\//i.test(normalizedOg) &&
       !/banner|apple-touch-icon|icon-\d+x\d+/i.test(normalizedOg)
         ? normalizedOg
-        : defaultCover;
+        : undefined;
 
     const genreList: string[] = [];
     const addGenre = (text: string) => {
@@ -1244,7 +1242,7 @@ class SyosetuOrgPlugin extends NekoriBasePlugin {
     return {
       name: title,
       path: resolvedPath,
-      cover,
+      ...(cover ? { cover } : {}),
       author: author || undefined,
       summary: summary || undefined,
       genres: genreList.length ? genreList.join(', ') : undefined,
