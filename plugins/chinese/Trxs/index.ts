@@ -13,7 +13,10 @@ const BASE_URL = 'https://www.trxs.cc';
 
 function cleanTitle(raw: string): string {
   return raw
-    .replace(/\s*[（(](?:(?:全本|完本|已完结)|\d+\s*[-—~至]\s*\d+)[）)]\s*$/, '')
+    .replace(
+      /\s*[（(](?:(?:全本|完本|已完结)|\d+\s*[-—~至]\s*\d+)[）)]\s*$/,
+      '',
+    )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -71,9 +74,9 @@ class TrxsPlugin extends NekoriBasePlugin {
     return match ? `/tongren/${match[1]}.html` : undefined;
   }
 
-  private chapterPath(raw: string):
-    | { path: string; novelId: string; chapterNumber: number }
-    | undefined {
+  private chapterPath(
+    raw: string,
+  ): { path: string; novelId: string; chapterNumber: number } | undefined {
     const match = raw.match(/\/tongren\/(\d+)\/(\d+)\.html(?:[?#]|$)/i);
     if (!match) return undefined;
     return {
@@ -189,7 +192,8 @@ class TrxsPlugin extends NekoriBasePlugin {
     const author =
       $('.book_info .infos .date a').first().text().trim() || undefined;
     const summaryText = $('.book_info .infos > p').first().text();
-    const summary = summaryText.replace(/[\u00a0\u3000]+/g, ' ').trim() || undefined;
+    const summary =
+      summaryText.replace(/[\u00a0\u3000]+/g, ' ').trim() || undefined;
 
     const genres = new Set<string>();
     $('.book_info .infos a[href*="tags-"]').each((_index, element) => {
@@ -240,7 +244,9 @@ class TrxsPlugin extends NekoriBasePlugin {
     const $ = loadCheerio(html);
     const content = $('.read_chapterDetail').first();
     if (!content.length) {
-      throw new Error('TRXS chapter content (.read_chapterDetail) was not found');
+      throw new Error(
+        'TRXS chapter content (.read_chapterDetail) was not found',
+      );
     }
 
     content.find('script, style, noscript, iframe, form').remove();
@@ -256,7 +262,9 @@ class TrxsPlugin extends NekoriBasePlugin {
     content.find('img').each((_index, element) => {
       const image = $(element);
       const rawSrc =
-        image.attr('data-original') || image.attr('data-src') || image.attr('src');
+        image.attr('data-original') ||
+        image.attr('data-src') ||
+        image.attr('src');
       const src = this.normalizeImage(rawSrc);
       if (src) image.attr('src', src);
       else image.remove();
