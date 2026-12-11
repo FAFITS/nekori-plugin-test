@@ -21,7 +21,6 @@ const EXPECTED_READER_FONT = 'dc027189e0ba4cd';
 const LIBRARY_PAGE_SIZE = 18;
 const BOOK_INFO_CONCURRENCY = 4;
 const SEARCH_PAGE_SIZE = 10;
-const MAX_CACHED_CHAPTER_BOOKS = 2000;
 const READABLE_GENRES = new Set(['0', '6', '7', '8', '204']);
 const PROXY_WATERMARK_RE =
   /禁止传播直链|书源防失联|本书源属于|提供免费阅读服务|偷接口|谨防上当受骗|发现有倒狗/;
@@ -144,7 +143,7 @@ class FanqiePlugin extends NekoriBasePlugin {
   name = 'Fanqie';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.5';
+  version = '1.0.6';
   contentType = ContentType.NOVEL;
   contentWarning = ContentWarning.UNSPECIFIED;
 
@@ -300,28 +299,15 @@ class FanqiePlugin extends NekoriBasePlugin {
     return typeof stored === 'string' ? stored.trim() : fallback;
   }
 
-  private chapterBookIds = new Map<string, string>();
-  private preferredProxy = '';
-
-  private getChapterBookId(itemId: string): string | undefined {
-    const bookId = this.chapterBookIds.get(itemId);
-    if (!bookId) return undefined;
-    // Refresh insertion order so recently read chapters stay in the bounded cache.
-    this.rememberChapterBook(itemId, bookId);
-    return bookId;
-  }
-
-  private rememberChapterBooks(bookId: string, itemIds: string[]): void {
-    for (const itemId of itemIds) this.rememberChapterBook(itemId, bookId);
-  }
-
-  private rememberChapterBook(itemId: string, bookId: string): void {
-    this.chapterBookIds.delete(itemId);
-    this.chapterBookIds.set(itemId, bookId);
-    if (this.chapterBookIds.size <= MAX_CACHED_CHAPTER_BOOKS) return;
-
-    const oldest = this.chapterBookIds.keys().next().value;
-    if (oldest !== undefined) this.chapterBookIds.delete(oldest);
+  private extractNovelPathFromChapter(path: string): string | undefined {
+    const encodedPath = path.match(/[?&]novel_path=([^&]+)/)?.[1];
+    if (!encodedPath) return undefined;
+    try {
+      const bookId = this.extractNovelId(decodeURIComponent(encodedPath));
+      return bookId ? `/page/${bookId}` : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private getProxyUrls(): string[] {
@@ -482,8 +468,6 @@ class FanqiePlugin extends NekoriBasePlugin {
   }> {
     const proxies = this.getProxyUrls();
     if (!proxies.length) return {};
-    const preferred = proxies.indexOf(this.preferredProxy);
-    if (preferred > 0) proxies.unshift(...proxies.splice(preferred, 1));
     const errors: string[] = [];
     for (const proxy of proxies) {
       let host = 'Proxy';
@@ -493,7 +477,6 @@ class FanqiePlugin extends NekoriBasePlugin {
         const payload = await this.fetchProxyPayload(url);
         const attempt = this.renderProxyPayload(payload, itemId);
         if (attempt.result) {
-          this.preferredProxy = proxy;
           return attempt;
         }
         errors.push(`${host}: ${attempt.error}`);
@@ -824,6 +807,7 @@ class FanqiePlugin extends NekoriBasePlugin {
   private extractChaptersFromVolumes(
     volumes: unknown,
     volumeNames: unknown,
+    bookId: string,
   ): Plugin.ChapterItem[] {
     if (!Array.isArray(volumes)) return [];
 
@@ -868,7 +852,7 @@ class FanqiePlugin extends NekoriBasePlugin {
 
         const chapter: Plugin.ChapterItem = {
           name: isPaid ? `🔒 ${rawTitle}` : rawTitle,
-          path: `/reader/${itemId}`,
+          path: `/reader/${itemId}?novel_path=${encodeURIComponent(`/page/${bookId}`)}`,
           releaseTime: this.formatReleaseTime(entry.firstPassTime),
           chapterNumber,
         };
@@ -905,6 +889,7 @@ class FanqiePlugin extends NekoriBasePlugin {
     let chapters = this.extractChaptersFromVolumes(
       pageState?.chapterListWithVolume,
       pageState?.volumeNameList,
+      bookId,
     );
 
     if (!chapters.length) {
@@ -917,16 +902,9 @@ class FanqiePlugin extends NekoriBasePlugin {
       chapters = this.extractChaptersFromVolumes(
         dirData?.chapterListWithVolume,
         dirData?.volumeNameList,
+        bookId,
       );
     }
-
-    this.rememberChapterBooks(
-      bookId,
-      chapters.flatMap(chapter => {
-        const itemId = this.extractChapterId(chapter.path);
-        return itemId ? [itemId] : [];
-      }),
-    );
 
     const name =
       (typeof info.bookName === 'string' && info.bookName.trim()) || '';
@@ -1046,10 +1024,28 @@ class FanqiePlugin extends NekoriBasePlugin {
 
     const chapterUrl = `${SITE}/reader/${itemId}`;
     const cookie = this.getCookieHeader();
-    let bookId =
-      chapterPath.match(/[?&]book_id=(\d+)/)?.[1] ||
-      this.getChapterBookId(itemId);
-    if (bookId) this.rememberChapterBooks(bookId, [itemId]);
+    let bookId = chapterPath.match(/[?&]book_id=(\d+)/)?.[1];
+    if (!bookId) {
+      const novelPath = this.extractNovelPathFromChapter(chapterPath);
+      const novelId = novelPath && this.extractNovelId(novelPath);
+      if (novelPath && novelId) {
+        try {
+          await this.parseNovel(novelPath);
+        } catch {
+          return {
+            state: 'checkpoint',
+            type: 'novel',
+            html: '<p>Không thể tải lại thông tin truyện để đọc chương này. Hãy kiểm tra kết nối hoặc xác minh Fanqie trong trình duyệt, sau đó thử lại.</p>',
+            checkpointMessage:
+              'Fanqie novel refresh failed while resolving chapter book ID',
+            noCache: true,
+            noPrefetch: true,
+          };
+        }
+        const retryPath = `${chapterPath}${chapterPath.includes('?') ? '&' : '?'}book_id=${novelId}`;
+        return this.parseChapter(retryPath);
+      }
+    }
     let html: string;
     try {
       html = await this.fetchTextStrict(chapterUrl, `${SITE}/`, cookie);
@@ -1069,7 +1065,6 @@ class FanqiePlugin extends NekoriBasePlugin {
     const stateBookId = String(chapterData?.bookId ?? '');
     if (/^\d+$/.test(stateBookId)) {
       bookId = stateBookId;
-      this.rememberChapterBooks(bookId, [itemId]);
     }
 
     if (!state) {
