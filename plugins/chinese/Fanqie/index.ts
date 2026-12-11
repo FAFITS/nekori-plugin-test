@@ -143,7 +143,7 @@ class FanqiePlugin extends NekoriBasePlugin {
   name = 'Fanqie';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.6';
+  version = '1.0.8';
   contentType = ContentType.NOVEL;
   contentWarning = ContentWarning.UNSPECIFIED;
 
@@ -297,17 +297,6 @@ class FanqiePlugin extends NekoriBasePlugin {
   private getSettingString(key: string, fallback: string): string {
     const stored = storage.get(key);
     return typeof stored === 'string' ? stored.trim() : fallback;
-  }
-
-  private extractNovelPathFromChapter(path: string): string | undefined {
-    const encodedPath = path.match(/[?&]novel_path=([^&]+)/)?.[1];
-    if (!encodedPath) return undefined;
-    try {
-      const bookId = this.extractNovelId(decodeURIComponent(encodedPath));
-      return bookId ? `/page/${bookId}` : undefined;
-    } catch {
-      return undefined;
-    }
   }
 
   private getProxyUrls(): string[] {
@@ -852,7 +841,7 @@ class FanqiePlugin extends NekoriBasePlugin {
 
         const chapter: Plugin.ChapterItem = {
           name: isPaid ? `🔒 ${rawTitle}` : rawTitle,
-          path: `/reader/${itemId}?novel_path=${encodeURIComponent(`/page/${bookId}`)}`,
+          path: `/reader/${itemId}?book_id=${bookId}`,
           releaseTime: this.formatReleaseTime(entry.firstPassTime),
           chapterNumber,
         };
@@ -1025,27 +1014,6 @@ class FanqiePlugin extends NekoriBasePlugin {
     const chapterUrl = `${SITE}/reader/${itemId}`;
     const cookie = this.getCookieHeader();
     let bookId = chapterPath.match(/[?&]book_id=(\d+)/)?.[1];
-    if (!bookId) {
-      const novelPath = this.extractNovelPathFromChapter(chapterPath);
-      const novelId = novelPath && this.extractNovelId(novelPath);
-      if (novelPath && novelId) {
-        try {
-          await this.parseNovel(novelPath);
-        } catch {
-          return {
-            state: 'checkpoint',
-            type: 'novel',
-            html: '<p>Không thể tải lại thông tin truyện để đọc chương này. Hãy kiểm tra kết nối hoặc xác minh Fanqie trong trình duyệt, sau đó thử lại.</p>',
-            checkpointMessage:
-              'Fanqie novel refresh failed while resolving chapter book ID',
-            noCache: true,
-            noPrefetch: true,
-          };
-        }
-        const retryPath = `${chapterPath}${chapterPath.includes('?') ? '&' : '?'}book_id=${novelId}`;
-        return this.parseChapter(retryPath);
-      }
-    }
     let html: string;
     try {
       html = await this.fetchTextStrict(chapterUrl, `${SITE}/`, cookie);
@@ -1082,7 +1050,7 @@ class FanqiePlugin extends NekoriBasePlugin {
               ? `<p>Proxy error: ${escapeHtml(proxyAttempt.error)}</p>`
               : '') +
             (!bookId
-              ? '<p>Plugin chưa có mã truyện trong phiên hiện tại. Hãy tải lại thông tin truyện rồi thử lại. Sau khi khởi động lại app, có thể cần tải lại truyện nếu Fanqie tiếp tục yêu cầu xác minh.</p>'
+              ? '<p>Đường dẫn chương chưa có book_id. Hãy tải lại truyện để cập nhật đường dẫn chương, rồi thử lại. Nếu vẫn gặp CAPTCHA, hãy xác minh Fanqie trong trình duyệt.</p>'
               : ''),
           checkpointMessage:
             'Fanqie verification challenge required in browser',
