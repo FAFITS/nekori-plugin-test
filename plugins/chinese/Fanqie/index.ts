@@ -13,7 +13,10 @@ import { decodeLibraryFont, decodeReaderFont, hasPuaChars } from './fonts';
 const SITE = 'https://fanqienovel.com';
 const SEARCH_API =
   'https://novel.snssdk.com/api/novel/channel/homepage/search/search/v1/';
-const DEFAULT_PROXY_URL = 'https://gofq.52dns.cc';
+const LEGACY_PROXY_URL = 'https://gofq.52dns.cc';
+const DEFAULT_PROXY_URL =
+  'https://wanhoo.duckdns.org:10443/fanqie/api/content?item_id={itemId}&book_id={bookId}';
+const PROXY_TIMEOUT_MS = 12_000;
 const EXPECTED_READER_FONT = 'dc027189e0ba4cd';
 const LIBRARY_PAGE_SIZE = 18;
 const BOOK_INFO_CONCURRENCY = 4;
@@ -140,7 +143,7 @@ class FanqiePlugin extends NekoriBasePlugin {
   name = 'Fanqie';
   icon = 'icon.png';
   site = SITE;
-  version = '1.0.2';
+  version = '1.0.3';
   contentType = ContentType.NOVEL;
   contentWarning = ContentWarning.UNSPECIFIED;
 
@@ -154,8 +157,13 @@ class FanqiePlugin extends NekoriBasePlugin {
     fanqieProxyUrl: {
       type: 'Text',
       label:
-        'Máy chủ nội dung cho chương sau chap 10 (Proxy URL; xóa trống để chỉ dùng fanqienovel.com)',
+        'Máy chủ nội dung (nhiều URL cách bằng |; hỗ trợ {itemId}, {bookId}; xóa trống để tắt proxy)',
       value: DEFAULT_PROXY_URL,
+    },
+    fanqieProxyTimeout: {
+      type: 'Text',
+      label: 'Thời gian chờ mỗi proxy (giây, 2–60; mặc định 12)',
+      value: '12',
     },
     fanqieCookie: {
       type: 'Text',
@@ -291,92 +299,207 @@ class FanqiePlugin extends NekoriBasePlugin {
     return typeof stored === 'string' ? stored.trim() : fallback;
   }
 
-  private getProxyUrl(): string {
-    return this.getSettingString('fanqieProxyUrl', DEFAULT_PROXY_URL).replace(
-      /\/+$/,
-      '',
+  private chapterBooks = new Map<string, string>();
+  private preferredProxy = '';
+
+  private getProxyUrls(): string[] {
+    const configured = this.getSettingString(
+      'fanqieProxyUrl',
+      DEFAULT_PROXY_URL,
     );
+    if (!configured) return [];
+    const urls = configured
+      .split(/[|\r\n]+/)
+      .map(url => url.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+    // Migrate the saved 1.0.2 default as well as fresh installations.
+    if (
+      urls.length === 1 &&
+      (urls[0] === LEGACY_PROXY_URL || urls[0] === DEFAULT_PROXY_URL)
+    ) {
+      return [DEFAULT_PROXY_URL, LEGACY_PROXY_URL];
+    }
+    return [...new Set(urls)];
   }
 
   private getCookieHeader(): string {
     return this.getSettingString('fanqieCookie', '');
   }
 
-  private buildProxyRequestUrl(proxyBase: string, itemId: string): string {
-    if (/\{itemId\}|\{\{item_id\}\}/i.test(proxyBase)) {
-      return proxyBase
-        .replace(/\{itemId\}/gi, encodeURIComponent(itemId))
-        .replace(/\{\{item_id\}\}/gi, encodeURIComponent(itemId));
+  private buildProxyRequestUrl(
+    proxyBase: string,
+    itemId: string,
+    bookId?: string,
+  ): string {
+    const expanded = proxyBase.replace(
+      /\{\{(item_id|book_id)\}\}|\{(itemId|bookId|item_id|book_id)\}/gi,
+      (_match, legacy: string | undefined, modern: string | undefined) => {
+        if (/^book/i.test(legacy || modern || '')) {
+          if (!bookId)
+            throw new Error(
+              'Book ID unavailable; refresh the novel details and retry',
+            );
+          return bookId;
+        }
+        return itemId;
+      },
+    );
+    const url = new URL(expanded);
+    if (!/^https?:$/.test(url.protocol)) throw new Error('Invalid proxy URL');
+    if (expanded !== proxyBase) return url.toString();
+
+    // Tomato's third-party client accepts a complete batch_full endpoint and
+    // returns an object keyed by the requested chapter ID.
+    if (url.pathname.includes('/reading/reader/batch_full')) {
+      url.searchParams.set('item_ids', itemId);
+      for (const [key, value] of Object.entries({
+        aid: '1967',
+        device_platform: 'android',
+        update_version_code: '0',
+        key_register_ts: '0',
+        iid: '0',
+        epub: '0',
+      })) {
+        if (!url.searchParams.has(key)) url.searchParams.set(key, value);
+      }
+    } else {
+      if (!/\/(?:content|chapter)\/?$/.test(url.pathname) && !url.search) {
+        url.pathname = `${url.pathname.replace(/\/+$/, '')}/content`;
+      }
+      url.searchParams.set('item_id', itemId);
     }
-    return `${proxyBase}/content?item_id=${encodeURIComponent(itemId)}`;
+    return url.toString();
   }
 
-  private extractProxyPayload(payload: unknown): {
+  private extractProxyPayload(
+    payload: unknown,
+    itemId: string,
+    depth = 0,
+  ): {
     content?: string;
     authorSpeak?: string;
   } {
-    if (!isRecord(payload)) return {};
-    if (payload.code !== undefined && payload.code !== 0) return {};
+    if (!isRecord(payload) || depth > 4) return {};
+    if (payload.code !== undefined && ![0, 200].includes(Number(payload.code)))
+      return {};
+    const id = payload.item_id ?? payload.itemId ?? payload.chapter_id;
+    if (id !== undefined && String(id) !== itemId) return {};
+    if (payload.isChapterLock === true || payload.isChapterLock === 1)
+      return {};
 
-    const containers: UnknownRecord[] = [];
-    if (isRecord(payload.data)) {
-      containers.push(payload.data);
-      if (isRecord(payload.data.data)) {
-        containers.push(payload.data.data);
-      }
-    } else if (Array.isArray(payload.data) && isRecord(payload.data[0])) {
-      containers.push(payload.data[0]);
+    const content =
+      typeof payload.content === 'string' && payload.content.trim()
+        ? payload.content
+        : typeof payload.text === 'string' && payload.text.trim()
+          ? payload.text
+          : undefined;
+    if (content) {
+      const authorSpeak =
+        typeof payload.author_speak === 'string' && payload.author_speak.trim()
+          ? payload.author_speak.trim()
+          : undefined;
+      return { content, authorSpeak };
     }
-    containers.push(payload);
 
+    // Only descend through known envelopes/the exact item, never another chapter.
+    const containers = [
+      payload[itemId],
+      ...(Array.isArray(payload.data) ? payload.data : [payload.data]),
+    ];
     for (const container of containers) {
-      const content =
-        typeof container.content === 'string' && container.content.trim()
-          ? container.content
-          : typeof container.text === 'string' && container.text.trim()
-            ? container.text
-            : undefined;
-      if (content) {
-        const authorSpeak =
-          typeof container.author_speak === 'string' &&
-          container.author_speak.trim()
-            ? container.author_speak.trim()
-            : undefined;
-        return { content, authorSpeak };
-      }
+      const found = this.extractProxyPayload(container, itemId, depth + 1);
+      if (found.content) return found;
     }
-
     return {};
   }
 
-  private async fetchFromProxy(itemId: string): Promise<{
+  private async fetchProxyPayload(url: string): Promise<unknown> {
+    const seconds = Number(this.getSettingString('fanqieProxyTimeout', '12'));
+    const timeout =
+      Number.isFinite(seconds) && seconds >= 2 && seconds <= 60
+        ? seconds * 1000
+        : PROXY_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          let response = await fetchApi(url, {
+            headers: { Accept: 'application/json, text/plain, */*' },
+          });
+          if (response.status >= 500 && response.status < 600) {
+            response = await fetchApi(url, {
+              headers: { Accept: 'application/json, text/plain, */*' },
+            });
+          }
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const text = await response.text();
+          try {
+            return JSON.parse(text) as unknown;
+          } catch {
+            throw new Error('Invalid JSON');
+          }
+        })(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Timeout after ${timeout / 1000}s`)),
+            timeout,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  private async fetchFromProxy(
+    itemId: string,
+    bookId?: string,
+  ): Promise<{
     result?: Plugin.ChapterContent;
     error?: string;
   }> {
-    const proxyBase = this.getProxyUrl();
-    if (!proxyBase) return {};
+    const proxies = this.getProxyUrls();
+    if (!proxies.length) return {};
+    const preferred = proxies.indexOf(this.preferredProxy);
+    if (preferred > 0) proxies.unshift(...proxies.splice(preferred, 1));
+    const errors: string[] = [];
+    for (const proxy of proxies) {
+      let host = 'Proxy';
+      try {
+        host = new URL(proxy).host;
+        const url = this.buildProxyRequestUrl(proxy, itemId, bookId);
+        const payload = await this.fetchProxyPayload(url);
+        const attempt = this.renderProxyPayload(payload, itemId);
+        if (attempt.result) {
+          this.preferredProxy = proxy;
+          return attempt;
+        }
+        errors.push(`${host}: ${attempt.error}`);
+      } catch (error) {
+        // Do not expose URLs/query tokens or cookies from native fetch errors.
+        const message = error instanceof Error ? error.message : '';
+        const reason = message.match(
+          /HTTP \d{3}|Timeout after [\d.]+s|Invalid JSON|Book ID unavailable; refresh the novel details and retry|Invalid proxy URL|(?:net::)?ERR_[A-Z_]+|E(?:NOTFOUND|CONNRESET|CONNREFUSED|TIMEDOUT)/,
+        )?.[0];
+        errors.push(
+          `${host}: ${reason || 'Network error (DNS/TLS/connection)'}`,
+        );
+      }
+    }
+    return { error: errors.join('; ') };
+  }
 
-    const url = this.buildProxyRequestUrl(proxyBase, itemId);
-    let response = await fetchApi(url).catch(() => undefined);
-    if (response && response.status >= 500 && response.status < 600) {
-      response = await fetchApi(url).catch(() => undefined);
-    }
-    if (!response) {
-      return { error: 'Proxy request failed (network error)' };
-    }
-    if (!response.ok) {
-      return { error: `Proxy returned HTTP ${response.status}` };
-    }
-
-    let payload: unknown;
-    try {
-      payload = JSON.parse(await response.text());
-    } catch {
-      return { error: 'Proxy returned invalid JSON' };
-    }
-
-    const { content: rawContent, authorSpeak } =
-      this.extractProxyPayload(payload);
+  private renderProxyPayload(
+    payload: unknown,
+    itemId: string,
+  ): {
+    result?: Plugin.ChapterContent;
+    error?: string;
+  } {
+    const { content: rawContent, authorSpeak } = this.extractProxyPayload(
+      payload,
+      itemId,
+    );
     if (!rawContent) {
       return { error: 'Proxy returned empty chapter content' };
     }
@@ -384,6 +507,9 @@ class FanqiePlugin extends NekoriBasePlugin {
     const decoded = hasPuaChars(rawContent)
       ? decodeReaderFont(rawContent)
       : rawContent;
+    if (/data-fanqie-type=["']pay_tag["']/i.test(decoded)) {
+      return { error: 'Proxy returned a locked chapter preview' };
+    }
     const body = this.renderChapterBody(decoded, true);
     if (!body.html) {
       return { error: 'Proxy chapter content was empty after cleaning' };
@@ -772,6 +898,11 @@ class FanqiePlugin extends NekoriBasePlugin {
       );
     }
 
+    for (const chapter of chapters) {
+      const itemId = this.extractChapterId(chapter.path);
+      if (itemId) this.chapterBooks.set(itemId, bookId);
+    }
+
     const name =
       (typeof info.bookName === 'string' && info.bookName.trim()) || '';
     if (!name) {
@@ -890,19 +1021,33 @@ class FanqiePlugin extends NekoriBasePlugin {
 
     const chapterUrl = `${SITE}/reader/${itemId}`;
     const cookie = this.getCookieHeader();
+    let bookId =
+      chapterPath.match(/[?&]book_id=(\d+)/)?.[1] ||
+      this.chapterBooks.get(itemId);
     let html: string;
     try {
       html = await this.fetchTextStrict(chapterUrl, `${SITE}/`, cookie);
     } catch (error) {
-      const proxyAttempt = await this.fetchFromProxy(itemId);
+      const proxyAttempt = await this.fetchFromProxy(itemId, bookId);
       if (proxyAttempt.result) return proxyAttempt.result;
       throw error;
     }
 
     const state = extractInitialState(html);
+    const readerState =
+      state && isRecord(state.reader) ? state.reader : undefined;
+    const chapterData =
+      readerState && isRecord(readerState.chapterData)
+        ? readerState.chapterData
+        : undefined;
+    const stateBookId = String(chapterData?.bookId ?? '');
+    if (/^\d+$/.test(stateBookId)) {
+      bookId = stateBookId;
+      this.chapterBooks.set(itemId, bookId);
+    }
 
     if (!state) {
-      const proxyAttempt = await this.fetchFromProxy(itemId);
+      const proxyAttempt = await this.fetchFromProxy(itemId, bookId);
       if (proxyAttempt.result) return proxyAttempt.result;
 
       if (/bdturing|captcha|verify/i.test(html)) {
@@ -929,20 +1074,15 @@ class FanqiePlugin extends NekoriBasePlugin {
       ),
     ];
     if (readerFonts.length > 0 && !readerFonts.includes(EXPECTED_READER_FONT)) {
-      const proxyAttempt = await this.fetchFromProxy(itemId);
+      const proxyAttempt = await this.fetchFromProxy(itemId, bookId);
       if (proxyAttempt.result) return proxyAttempt.result;
       throw new Error(
         `Fanqie rotated chapter font (${readerFonts.join(', ')}); font mapping update required`,
       );
     }
 
-    const readerState = isRecord(state.reader) ? state.reader : undefined;
-    const chapterData =
-      readerState && isRecord(readerState.chapterData)
-        ? readerState.chapterData
-        : undefined;
     if (!chapterData) {
-      const proxyAttempt = await this.fetchFromProxy(itemId);
+      const proxyAttempt = await this.fetchFromProxy(itemId, bookId);
       if (proxyAttempt.result) return proxyAttempt.result;
       throw new Error(`Fanqie chapter data missing for ${itemId}`);
     }
@@ -960,13 +1100,14 @@ class FanqiePlugin extends NekoriBasePlugin {
       hasPayTag;
 
     if (isLocked) {
-      const proxyAttempt = await this.fetchFromProxy(itemId);
+      const proxyAttempt = await this.fetchFromProxy(itemId, bookId);
       if (proxyAttempt.result) return proxyAttempt.result;
 
       const body = this.renderChapterBody(decodedContent);
       const contentType = resolveContentType(body.hasText, body.hasImages);
       const proxyNote = proxyAttempt.error
-        ? `<p>Proxy error: ${escapeHtml(proxyAttempt.error)}</p>`
+        ? `<p>Proxy error: ${escapeHtml(proxyAttempt.error)}</p>` +
+          '<p>Nếu kết nối bị timeout, hãy đổi máy chủ nội dung trong cài đặt Fanqie hoặc thử mạng khác/VPN. Đổi DNS không khắc phục được mọi lỗi chặn IP hay định tuyến.</p>'
         : '';
       const noticeHtml =
         '<blockquote>' +
