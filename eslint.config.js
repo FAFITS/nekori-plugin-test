@@ -9,7 +9,7 @@ import tseslint from 'typescript-eslint';
 import customRules from './eslint/rules.js';
 
 // Dump of globals that are available in the Hermes runtime, which is used by React Native.
-// hermes@250829098.0.16 - React Native 0.87
+// hermes@260318099.0.9 - React Native 0.89.1
 const globalsHermes = [
   // ECMAScript globals newer than ES2020,
   // but available in the target Hermes runtime.
@@ -44,6 +44,7 @@ const globalsHermes = [
   'FormData',
   'Headers',
   'Request',
+  'RequestInit',
   'Response',
 
   // Encoding
@@ -140,9 +141,8 @@ export default tseslint.config(
   prettierConfig,
   {
     ignores: [
-      'public/static/novel-reader/**',
-      'public/static/reader-client.js',
       '.js',
+      '.nekori',
       'public/static',
       'docs',
       'extra',
@@ -153,7 +153,8 @@ export default tseslint.config(
     ],
   },
   {
-    files: ['plugins/*/*/*.ts', 'plugins/multisrc/*/template.ts'],
+    files: ['plugins/*/*/**/*.ts', 'plugins/multisrc/*/template.ts'],
+    ignores: ['plugins/*/*/webview/**'],
     plugins: {
       custom: customRules,
       'simple-import-sort': simpleImportSort,
@@ -168,24 +169,8 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-definitions': ['error', 'type'],
       'no-case-declarations': 'warn',
       'no-undef': 'error',
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              group: ['@/lib/fetch*'],
-              message: 'Use @libs/fetch instead of @/lib/fetch',
-            },
-            {
-              group: ['@/lib/pluginError*'],
-              message: 'Use @libs/pluginError instead of @/lib/pluginError',
-            },
-          ],
-        },
-      ],
       'custom/approved-imports': 'error',
       'custom/deprecated-imports': 'warn',
-      'custom/no-lnreader-incompatible-imports': 'warn',
     },
     languageOptions: {
       ecmaVersion: 2020,
@@ -195,7 +180,7 @@ export default tseslint.config(
   },
   {
     files: ['**/*.{ts,tsx,mts,cts,js}'],
-    ignores: ['plugins/*/*/*.ts', 'plugins/multisrc/*/template.ts'],
+    ignores: ['plugins/*/*/**/*.ts', 'plugins/multisrc/*/template.ts'],
     plugins: {
       'simple-import-sort': simpleImportSort,
     },
@@ -215,15 +200,39 @@ export default tseslint.config(
           patterns: [
             {
               group: ['@/lib/fetch*'],
-              message: 'Use @libs/fetch instead of @/lib/fetch',
+              message:
+                'Do not import @/lib/fetch directly; plugins must use ctx.fetch.',
             },
             {
               group: ['@/lib/pluginError*'],
-              message: 'Use @libs/pluginError instead of @/lib/pluginError',
+              message: 'Do not import @/lib/pluginError directly.',
             },
           ],
         },
       ],
+    },
+    languageOptions: {
+      globals: {
+        ...globals.serviceworker,
+        ...globals.browser,
+      },
+    },
+  },
+  {
+    files: ['plugins/*/*/webview/**/*.ts'],
+    plugins: {
+      'simple-import-sort': simpleImportSort,
+    },
+    rules: {
+      'simple-import-sort/imports': 'error',
+      'simple-import-sort/exports': 'error',
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': 'warn',
+      '@typescript-eslint/no-namespace': 'off',
+      '@typescript-eslint/consistent-type-definitions': ['error', 'type'],
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/ban-ts-comment': 'off',
+      'no-undef': 'error',
     },
     languageOptions: {
       globals: {
@@ -240,16 +249,78 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['@/lib/fetch*'],
-              message: 'Use @libs/fetch instead of @/lib/fetch',
+              group: ['@/lib/fetch*', '@libs/fetch*'],
+              message:
+                'Legacy fetch helpers are not allowed in Nekori V3 plugins. Use ctx.fetch instead.',
+            },
+            {
+              group: ['@libs/storage*'],
+              message:
+                'Legacy @libs/storage is not allowed in Nekori V3 plugins. Use ctx.storage instead.',
+            },
+            {
+              group: [
+                '@libs/novelStatus*',
+                '@libs/filterInputs*',
+                '@libs/defaultCover*',
+                '@/types/plugin*',
+                '@nekori/plugin',
+                '@nekori/pluginMetadata*',
+              ],
+              message:
+                'Legacy LNReader/v1-v2 imports are not allowed. Use @nekori/api/plugin instead.',
+            },
+            {
+              group: ['@libs/aes*'],
+              message:
+                'Legacy @libs/aes is not allowed. Use NodeCrypto from @nekori/utils instead.',
+            },
+            {
+              group: ['@nekori/aes*'],
+              message:
+                '@nekori/aes has been removed. Use NodeCrypto from @nekori/utils instead.',
+            },
+            {
+              group: ['@libs/utils*'],
+              message:
+                'Legacy @libs/utils is not allowed. Use Buffer from @nekori/utils or TextEncoder/TextDecoder instead.',
+            },
+            {
+              group: ['@libs/isAbsoluteUrl*'],
+              message:
+                'Legacy @libs/isAbsoluteUrl is not allowed. Check URLs locally instead.',
+            },
+            {
+              group: ['@libs/pluginError*'],
+              message:
+                'Legacy @libs/pluginError is not allowed in Nekori V3 plugins. Import PluginError helpers from @nekori/api/plugin instead.',
             },
             {
               group: ['@/lib/pluginError*'],
-              message: 'Use @libs/pluginError instead of @/lib/pluginError',
+              message:
+                'Do not import app internals (@/lib/pluginError) in plugins.',
             },
             {
               group: ['@libs/webview*'],
-              message: '@libs/webview is reserved for the host, not plugins.',
+              message:
+                '@libs/webview is reserved for the host, not plugins. Use @nekori/webview instead.',
+            },
+            {
+              group: [
+                '@libs/*',
+                '!@libs/fetch*',
+                '!@libs/storage*',
+                '!@libs/novelStatus*',
+                '!@libs/filterInputs*',
+                '!@libs/defaultCover*',
+                '!@libs/aes*',
+                '!@libs/utils*',
+                '!@libs/isAbsoluteUrl*',
+                '!@libs/pluginError*',
+                '!@libs/webview*',
+              ],
+              message:
+                'Legacy @libs/* imports are not allowed in Nekori V3 plugins. Use @nekori/* modules or approved host npm packages instead.',
             },
           ],
         },
