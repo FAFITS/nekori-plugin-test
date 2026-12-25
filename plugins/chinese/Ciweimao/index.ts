@@ -618,12 +618,9 @@ export default definePlugin(
       {
         key: 'ciweimaoRequestDelayMs',
         label:
-          'Minimum delay between requests in ms (0 disables; default 1000)',
-        type: InputType.Number,
-        defaultValue: DEFAULT_REQUEST_DELAY_MS,
-        min: 0,
-        max: MAX_REQUEST_DELAY_MS,
-        step: 100,
+          'Thời gian chờ giữa các yêu cầu (ms, 0–10000; mặc định 1000; 0 = tắt)',
+        type: InputType.Text,
+        defaultValue: String(DEFAULT_REQUEST_DELAY_MS),
       },
     ],
     search: ({ ctx, page, filters, query }) =>

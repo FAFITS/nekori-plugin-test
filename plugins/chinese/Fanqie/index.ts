@@ -1257,7 +1257,7 @@ export default definePlugin(
       {
         key: 'fanqieProxyUrl',
         label:
-          'Máy chủ nội dung (nhiều URL cách bằng |; hỗ trợ {itemId}, {bookId}; xóa trống để tắt proxy)',
+          'Máy chủ nội dung (Proxy URL; nhiều URL cách nhau bằng |; hỗ trợ {itemId}, {bookId}; để trống để tắt proxy)',
         type: InputType.Text,
         defaultValue: DEFAULT_PROXY_URL,
       },
@@ -1269,23 +1269,15 @@ export default definePlugin(
       },
       {
         key: 'fanqieProxyRetryCount',
-        label:
-          'Số lần thử lại mỗi proxy khi lỗi (0–3; mặc định 1; tổng số lần thử mỗi proxy = 1 + số lần retry)',
-        type: InputType.Number,
-        defaultValue: DEFAULT_PROXY_RETRY_COUNT,
-        min: 0,
-        max: MAX_PROXY_RETRY_COUNT,
-        step: 1,
+        label: 'Số lần thử lại mỗi proxy (0–3; mặc định 1)',
+        type: InputType.Text,
+        defaultValue: String(DEFAULT_PROXY_RETRY_COUNT),
       },
       {
         key: 'fanqieRetryCount',
-        label:
-          'Số lần tự thử lại trang chương trực tiếp (0–5; mặc định 2; tổng số lần thử = 1 + số lần retry)',
-        type: InputType.Number,
-        defaultValue: DEFAULT_READER_RETRY_COUNT,
-        min: 0,
-        max: MAX_READER_RETRY_COUNT,
-        step: 1,
+        label: 'Số lần thử lại trang chương trực tiếp (0–5; mặc định 2)',
+        type: InputType.Text,
+        defaultValue: String(DEFAULT_READER_RETRY_COUNT),
       },
       {
         key: 'fanqieCookie',
