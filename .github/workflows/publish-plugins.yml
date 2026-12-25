@@ -62,7 +62,7 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/master' &&
-      github.repository == 'Yuneko-dev/Nekori-plugins'
+      github.repository == 'FAFITS/nekori-plugin-test'
     runs-on: ubuntu-latest
     permissions:
       contents: write
