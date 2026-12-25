@@ -179,7 +179,7 @@ const DEFAULT_REQUEST_DELAY_MS = 1000;
 const MAX_REQUEST_DELAY_MS = 10_000;
 
 let ciweimaoRequestQueue: Promise<void> = Promise.resolve();
-let ciweimaoNextRequestAt = 0;
+let ciweimaoLastRequestAt = 0;
 
 async function waitForRequestSlot(
   delayMs: number,
@@ -193,9 +193,9 @@ async function waitForRequestSlot(
   ciweimaoRequestQueue = previous.then(() => turn);
   await previous;
   try {
-    const wait = Math.max(0, ciweimaoNextRequestAt - Date.now());
+    const wait = Math.max(0, ciweimaoLastRequestAt + delayMs - Date.now());
     if (wait > 0) await delay(wait, signal);
-    ciweimaoNextRequestAt = Date.now() + delayMs;
+    ciweimaoLastRequestAt = Date.now();
   } finally {
     release();
   }
