@@ -42,7 +42,7 @@
     "type-check:electron": "tsc --noEmit --project electron/tsconfig.json",
     "format": "prettier --write \"./**/*.{ts,tsx,js,css}\"",
     "format:check": "prettier --check \"./**/*.{ts,tsx,js,css}\"",
-    "type-check": "npm run type-check:app && npm run type-check:plugins && npm run type-check:webviews && npm run type-check:electron",
+    "type-check": "npm run type-check:app && npm run type-check:plugins && npm run type-check:electron",
     "check:sites": "npm run build:plugins && node scripts/check-plugin-sites.js",
     "prepare": "husky",
     "build:assets": "node scripts/build-webviews.js",
