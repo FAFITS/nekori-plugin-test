@@ -143,6 +143,17 @@ function extractInitialState(html: string): UnknownRecord | undefined {
   return undefined;
 }
 
+function hasReaderChapterData(html: string): boolean {
+  const state = extractInitialState(html);
+  const reader = state && isRecord(state.reader) ? state.reader : undefined;
+  const chapterData = reader?.chapterData;
+  return Boolean(
+    isRecord(chapterData) &&
+      typeof chapterData.content === 'string' &&
+      chapterData.content.trim(),
+  );
+}
+
 let preferredProxy = '';
 
 class Fanqie {
@@ -240,6 +251,11 @@ class Fanqie {
 
   private getCookieHeader(): string {
     return this.getSettingString('fanqieCookie', '');
+  }
+
+  private withSourceAttribution(html: string, source: string): string {
+    if (this.ctx.settings.fanqieShowSource !== true) return html;
+    return `<p><strong>Được tải từ: ${escapeHtml(source)}</strong></p>${html}`;
   }
 
   private buildProxyRequestUrl(
@@ -404,7 +420,7 @@ class Fanqie {
         for (let retry = 0; retry <= retryCount; retry += 1) {
           try {
             const payload = await this.fetchProxyPayload(url);
-            const attempt = this.renderProxyPayload(payload, itemId);
+            const attempt = this.renderProxyPayload(payload, itemId, host);
             if (attempt.result) {
               preferredProxy = proxy;
               return attempt;
@@ -432,6 +448,7 @@ class Fanqie {
   private renderProxyPayload(
     payload: unknown,
     itemId: string,
+    source: string,
   ): {
     result?: ChapterResult;
     error?: string;
@@ -470,7 +487,7 @@ class Fanqie {
       result: {
         state: ChapterState.Ready,
         contentType: ContentType.Novel,
-        html,
+        html: this.withSourceAttribution(html, `${source} (proxy)`),
       },
     };
   }
@@ -491,7 +508,8 @@ class Fanqie {
       ? `${SITE}/reader/${itemId}?book_id=${bookId}`
       : `${SITE}/reader/${itemId}`;
     const headers: Record<string, string> = {
-      Referer: `${SITE}/`,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      Referer: bookId ? `${SITE}/page/${bookId}` : `${SITE}/`,
     };
     if (cookie) headers.Cookie = cookie;
 
@@ -526,8 +544,10 @@ class Fanqie {
           continue;
         }
         lastHtml = await response.text();
-        lastError = undefined;
-        if (extractInitialState(lastHtml)) break;
+        lastError = hasReaderChapterData(lastHtml)
+          ? undefined
+          : new Error('Fanqie reader page did not include chapter data');
+        if (!lastError) break;
       } catch (error) {
         if (this.ctx.signal.aborted) throw error;
         lastHtml = '';
@@ -1127,7 +1147,7 @@ class Fanqie {
     return {
       state: ChapterState.Ready,
       contentType: ContentType.Novel,
-      html: contentHtml,
+      html: this.withSourceAttribution(contentHtml, 'Fanqie Web'),
     };
   }
 
@@ -1165,7 +1185,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanqienovel.com',
     name: 'Fanqie',
-    version: '1.1.3',
+    version: '1.1.4',
     baseUrl: SITE,
     assets: { icon: 'icon.png' },
     imageRequestInit: {
@@ -1272,6 +1292,12 @@ export default definePlugin(
         min: 0,
         max: MAX_READER_RETRY_COUNT,
         step: 1,
+      },
+      {
+        key: 'fanqieShowSource',
+        label: 'Hiển thị nguồn tải ở đầu nội dung chương (Được tải từ: ...)',
+        type: InputType.Switch,
+        defaultValue: false,
       },
       {
         key: 'fanqieCookie',
