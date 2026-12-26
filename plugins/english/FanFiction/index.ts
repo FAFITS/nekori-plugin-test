@@ -8,13 +8,12 @@ import {
   type Context,
   createPluginError,
   definePlugin,
-  type Details,
   type FilterNode,
   HomepageType,
   InputType,
-  isChallengeHtml,
   NekoriEvents,
   type Option,
+  type Page,
   PluginError,
   type Values,
   type Work,
@@ -24,16 +23,6 @@ import { getUserAgent } from '@nekori/utils';
 import { type CheerioAPI, load as loadCheerio } from 'cheerio';
 
 const BASE_URL = 'https://www.fanfiction.net';
-
-function browserHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.9',
-  };
-  const userAgent = getUserAgent();
-  if (userAgent) headers['User-Agent'] = userAgent;
-  return headers;
-}
 
 const GENRE_OPTIONS = [
   { label: 'Adventure', value: '6' },
@@ -265,35 +254,25 @@ function normalizeFandomPath(
   return undefined;
 }
 
-function isChallengeResponse(
-  response: Response,
-  body: string,
-  requestUrl: string,
-): boolean {
-  return (
-    response.headers.get('cf-mitigated')?.toLowerCase() === 'challenge' ||
-    isChallengeHtml(body, requestUrl, response.url || requestUrl)
-  );
-}
-
-const CHALLENGE_MESSAGE =
-  'FanFiction.Net đang yêu cầu xác minh Cloudflare (Just a moment...). Hãy mở trang trong WebView của ứng dụng để vượt xác minh rồi thử lại.';
-
 async function fetchHtml(ctx: Context, path: string): Promise<string> {
   const url = `${ctx.baseUrl}${path}`;
+  // FanFiction redirects Android to m.fanfiction.net, which lacks the desktop selectors.
+  const userAgent = getUserAgent()
+    .replace(/\([^)]*\bAndroid\b[^)]*\)/i, '(X11; Linux x86_64)')
+    .replace(/ Mobile\b/i, '');
   const response = await ctx.fetch(url, {
-    headers: browserHeaders(),
+    headers: { 'User-Agent': userAgent },
     signal: ctx.signal,
   });
+  checkResponse(response);
   const body = await response.text();
-  if (isChallengeResponse(response, body, url)) {
-    throw createPluginError(PluginError.Captcha, {
-      status: response.status || 403,
+  if (!body) {
+    throw createPluginError(PluginError.EmptyContent, {
+      message: `FanFiction returned empty content.`,
+      status: response.status,
       url: response.url || url,
-      message: CHALLENGE_MESSAGE,
     });
   }
-  checkResponse(response);
   return body;
 }
 
@@ -622,231 +601,49 @@ async function resolveCategoryId(
   return match[1];
 }
 
-class FanFictionNet {
-  constructor(private readonly ctx: Context) {}
+async function resolveFandomPaths(
+  ctx: Context,
+  selected: Values,
+): Promise<string[]> {
+  const paths = await Promise.all(
+    selectedFandomPaths(selected).map(path => resolveFandomPath(ctx, path)),
+  );
+  return [...new Set(paths)];
+}
 
-  async browse(
-    pageNo: number,
-    selected: Values | undefined,
-    latest: boolean,
-  ): Promise<{ items: Work[]; hasNextPage: boolean }> {
-    const selectedFandoms = selectedFandomPaths(selected);
-    const paths = selectedFandoms.length
-      ? selectedFandoms
-      : ['/book/Harry-Potter/'];
-    const fandomPaths = [
-      ...new Set(
-        await Promise.all(paths.map(path => resolveFandomPath(this.ctx, path))),
-      ),
-    ];
-
-    const params = new URLSearchParams();
-    applyBrowseParams(params, selected, latest);
-    if (pageNo > 1) params.set('p', String(pageNo));
-
-    const query = params.toString();
-    const novels: Work[] = [];
-    const seen = new Set<string>();
-    for (const fandomPath of fandomPaths) {
-      const history = await fetchHtml(
-        this.ctx,
-        `${fandomPath}${query ? `?${query}` : ''}`,
-      );
-      const $ = loadCheerio(history);
-      for (const novel of parseNovels($, this.ctx.baseUrl)) {
-        if (seen.has(novel.path)) continue;
-        seen.add(novel.path);
-        novels.push(novel);
-      }
+async function fetchWorks(ctx: Context, paths: string[]): Promise<Page<Work>> {
+  const works = new Map<string, Work>();
+  for (const path of paths) {
+    const body = await fetchHtml(ctx, path);
+    for (const work of parseNovels(loadCheerio(body), ctx.baseUrl)) {
+      if (!works.has(work.path)) works.set(work.path, work);
     }
-    return { items: novels, hasNextPage: novels.length > 0 };
   }
+  return { items: [...works.values()], hasNextPage: works.size > 0 };
+}
 
-  async search(
-    searchTerm: string,
-    pageNo: number,
-    selected: Values | undefined,
-  ): Promise<{ items: Work[]; hasNextPage: boolean }> {
-    const keyword = searchTerm.trim();
-    const hasFilters = Boolean(selected && Object.keys(selected).length);
-    // FanFiction's /search endpoint requires keywords. Filter-only submissions
-    // browse the selected fandom(s) with the same filters instead.
-    if (!keyword && hasFilters) return this.browse(pageNo, selected, false);
+async function browse(
+  ctx: Context,
+  page: number,
+  selected: Values,
+  latest: boolean,
+) {
+  const fandoms = await resolveFandomPaths(ctx, selected);
+  if (!fandoms.length) fandoms.push('/book/Harry-Potter/');
 
-    const selectedFandoms = selectedFandomPaths(selected);
-    const fandomPaths = selectedFandoms.length
-      ? [
-          ...new Set(
-            await Promise.all(
-              selectedFandoms.map(path => resolveFandomPath(this.ctx, path)),
-            ),
-          ),
-        ]
-      : [];
-    const categoryIdList = fandomPaths.length
-      ? [
-          ...new Set(
-            await Promise.all(
-              fandomPaths.map(path => resolveCategoryId(this.ctx, path)),
-            ),
-          ),
-        ]
-      : [undefined];
+  const params = new URLSearchParams();
+  applyBrowseParams(params, selected, latest);
+  if (page > 1) params.set('p', String(page));
 
-    const novels: Work[] = [];
-    const seen = new Set<string>();
-    for (const categoryId of categoryIdList) {
-      const params = new URLSearchParams({
-        keywords: keyword,
-        ready: '1',
-        type: 'story',
-      });
-      if (pageNo > 1) params.set('ppage', String(pageNo));
-      applySearchParams(params, selected, categoryId);
-      const body = await fetchHtml(this.ctx, `/search/?${params.toString()}`);
-      for (const novel of parseNovels(loadCheerio(body), this.ctx.baseUrl)) {
-        if (seen.has(novel.path)) continue;
-        seen.add(novel.path);
-        novels.push(novel);
-      }
-    }
-    return { items: novels, hasNextPage: novels.length > 0 };
-  }
+  const query = params.toString();
+  return fetchWorks(
+    ctx,
+    fandoms.map(path => (query ? `${path}?${query}` : path)),
+  );
+}
 
-  async details(novelPath: string): Promise<Details> {
-    const normalizedPath = novelPath.startsWith('/')
-      ? novelPath
-      : `/${novelPath}`;
-    const body = await fetchHtml(this.ctx, normalizedPath);
-    const $ = loadCheerio(body);
-
-    const name =
-      $('#profile_top b.xcontrast_0').text().trim() ||
-      $('#profile_top b').first().text().trim() ||
-      $('title').text().split('|')[0].trim() ||
-      'Unknown Title';
-
-    const author =
-      $('#profile_top a[href*="/u/"]').first().text().trim() || undefined;
-
-    const summary =
-      $('#profile_top div.xcontrast_txt').text().trim() ||
-      $('#profile_top div.xcontrast_0').text().trim() ||
-      $('#profile_top > div').first().text().trim() ||
-      undefined;
-
-    const $img = $(
-      '#profile_top img.cimage, #profile_top img.lazy, #profile_top img.cavatar, #profile_top img',
-    ).first();
-    const rawCover =
-      $img.attr('data-original') || $img.attr('data-src') || $img.attr('src');
-    const cover = extractCoverUrl(this.ctx.baseUrl, rawCover);
-
-    const infoText =
-      $(
-        '#profile_top span.xgroups, #profile_top div.xcontrast_2, #profile_top span.xcontrast_2',
-      ).text() || $('#profile_top').text();
-
-    const status = infoText.includes('Status: Complete')
-      ? WorkStatus.Completed
-      : WorkStatus.Ongoing;
-
-    const matchedGenres: string[] = [];
-    const infoParts = infoText.split(/\s*-\s*/);
-    for (const part of infoParts) {
-      const subParts = part.split('/').map(s => s.trim());
-      for (const sub of subParts) {
-        if (KNOWN_GENRES.has(sub) && !matchedGenres.includes(sub)) {
-          matchedGenres.push(sub);
-        }
-      }
-    }
-
-    const idMatch = normalizedPath.match(/\/s\/(\d+)/);
-    const storyId = idMatch ? idMatch[1] : '';
-
-    const chapters: Chapter[] = [];
-    const $options = $('#chap_select').first().find('option');
-    if ($options.length > 0) {
-      $options.each((idx, el) => {
-        const $opt = $(el);
-        const chapterNum = $opt.attr('value') || String(idx + 1);
-        const chapterTitle = $opt.text().trim();
-        chapters.push({
-          title: chapterTitle || `Chapter ${chapterNum}`,
-          path: `/s/${storyId}/${chapterNum}/`,
-          number: Number(chapterNum) || idx + 1,
-        });
-      });
-    } else if (storyId) {
-      chapters.push({
-        title: name || 'Chapter 1',
-        path: `/s/${storyId}/1/`,
-        number: 1,
-      });
-    }
-
-    const xutimes = $('#profile_top span[data-xutime]')
-      .map((_, el) => Number($(el).attr('data-xutime')))
-      .get()
-      .filter(t => !isNaN(t) && t > 0);
-
-    if (xutimes.length > 0 && chapters.length > 0) {
-      const latestTime = Math.max(...xutimes);
-      const date = new Date(latestTime * 1000);
-      if (Number.isFinite(date.getTime())) {
-        chapters[chapters.length - 1] = {
-          ...chapters[chapters.length - 1],
-          releasedAt: date.toISOString(),
-        };
-      }
-    }
-
-    return {
-      title: name,
-      path: normalizedPath,
-      ...(cover ? { cover } : {}),
-      ...(author ? { authors: [author] } : {}),
-      ...(summary ? { summary } : {}),
-      status,
-      ...(matchedGenres.length > 0 ? { genres: matchedGenres } : {}),
-      layout: ChapterLayout.Flat,
-      chapters,
-    };
-  }
-
-  async chapter(chapterPath: string): Promise<{
-    state: ChapterState.Ready;
-    contentType: ContentType;
-    html: string;
-  }> {
-    const normalizedPath = chapterPath.startsWith('/')
-      ? chapterPath
-      : `/${chapterPath}`;
-    const body = await fetchHtml(this.ctx, normalizedPath);
-    const $ = loadCheerio(body);
-
-    const $story = $('#storytext');
-    if ($story.length === 0) {
-      throw createPluginError(PluginError.EmptyContent, {
-        message:
-          'Chapter content not found. Site layout may have changed or the request was blocked.',
-      });
-    }
-
-    $story.find('script, style').remove();
-    const html = $story.html() || '';
-
-    return {
-      state: ChapterState.Ready,
-      contentType: ContentType.Novel,
-      html,
-    };
-  }
-
-  resolve(path: string): string {
-    return `${this.ctx.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
-  }
+function storyPath(path: string): string {
+  return path.startsWith('/') ? path : `/${path}`;
 }
 
 export default definePlugin(
@@ -854,7 +651,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction.Net',
-    version: '1.0.10',
+    version: '1.0.11',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,
@@ -865,21 +662,162 @@ export default definePlugin(
     ],
     getFilters: (): readonly FilterNode[] => filters,
     getSettings: () => [],
-    search: ({ ctx, query, page, filters: selected }) =>
-      new FanFictionNet(ctx).search(query, page, selected),
-    details: ({ ctx, path }) => new FanFictionNet(ctx).details(path),
-    chapter: ({ ctx, path }) => new FanFictionNet(ctx).chapter(path),
-    resolveUrl: ({ ctx, path }) => new FanFictionNet(ctx).resolve(path),
+
+    async search({ ctx, query, page, filters: selected }) {
+      const keyword = query.trim();
+      // FanFiction requires keywords on /search/, so filter-only requests use browse.
+      if (!keyword && Object.keys(selected).length) {
+        return browse(ctx, page, selected, false);
+      }
+
+      const fandoms = await resolveFandomPaths(ctx, selected);
+      const ids = await Promise.all(
+        fandoms.map(path => resolveCategoryId(ctx, path)),
+      );
+      const categories = ids.length ? [...new Set(ids)] : [undefined];
+      const paths = categories.map(categoryId => {
+        const params = new URLSearchParams({
+          keywords: keyword,
+          ready: '1',
+          type: 'story',
+        });
+        if (page > 1) params.set('ppage', String(page));
+        applySearchParams(params, selected, categoryId);
+        return `/search/?${params.toString()}`;
+      });
+      return fetchWorks(ctx, paths);
+    },
+
+    async details({ ctx, path }) {
+      const normalizedPath = storyPath(path);
+      const body = await fetchHtml(ctx, normalizedPath);
+      const $ = loadCheerio(body);
+
+      const name =
+        $('#profile_top b.xcontrast_0').text().trim() ||
+        $('#profile_top b').first().text().trim() ||
+        $('title').text().split('|')[0].trim() ||
+        'Unknown Title';
+
+      const author =
+        $('#profile_top a[href*="/u/"]').first().text().trim() || undefined;
+
+      const summary =
+        $('#profile_top div.xcontrast_txt').text().trim() ||
+        $('#profile_top div.xcontrast_0').text().trim() ||
+        $('#profile_top > div').first().text().trim() ||
+        undefined;
+
+      const $img = $(
+        '#profile_top img.cimage, #profile_top img.lazy, #profile_top img.cavatar, #profile_top img',
+      ).first();
+      const rawCover =
+        $img.attr('data-original') || $img.attr('data-src') || $img.attr('src');
+      const cover = extractCoverUrl(ctx.baseUrl, rawCover);
+
+      const infoText =
+        $(
+          '#profile_top span.xgroups, #profile_top div.xcontrast_2, #profile_top span.xcontrast_2',
+        ).text() || $('#profile_top').text();
+
+      const status = infoText.includes('Status: Complete')
+        ? WorkStatus.Completed
+        : WorkStatus.Ongoing;
+
+      const matchedGenres: string[] = [];
+      const infoParts = infoText.split(/\s*-\s*/);
+      for (const part of infoParts) {
+        const subParts = part.split('/').map(s => s.trim());
+        for (const sub of subParts) {
+          if (KNOWN_GENRES.has(sub) && !matchedGenres.includes(sub)) {
+            matchedGenres.push(sub);
+          }
+        }
+      }
+
+      const idMatch = normalizedPath.match(/\/s\/(\d+)/);
+      const storyId = idMatch ? idMatch[1] : '';
+
+      const chapters: Chapter[] = [];
+      const $options = $('#chap_select').first().find('option');
+      if ($options.length > 0) {
+        $options.each((idx, el) => {
+          const $opt = $(el);
+          const chapterNum = $opt.attr('value') || String(idx + 1);
+          const chapterTitle = $opt.text().trim();
+          chapters.push({
+            title: chapterTitle || `Chapter ${chapterNum}`,
+            path: `/s/${storyId}/${chapterNum}/`,
+            number: Number(chapterNum) || idx + 1,
+          });
+        });
+      } else if (storyId) {
+        chapters.push({
+          title: name || 'Chapter 1',
+          path: `/s/${storyId}/1/`,
+          number: 1,
+        });
+      }
+
+      const xutimes = $('#profile_top span[data-xutime]')
+        .map((_, el) => Number($(el).attr('data-xutime')))
+        .get()
+        .filter(t => !isNaN(t) && t > 0);
+
+      if (xutimes.length > 0 && chapters.length > 0) {
+        const latestTime = Math.max(...xutimes);
+        const date = new Date(latestTime * 1000);
+        if (Number.isFinite(date.getTime())) {
+          chapters[chapters.length - 1] = {
+            ...chapters[chapters.length - 1],
+            releasedAt: date.toISOString(),
+          };
+        }
+      }
+
+      return {
+        title: name,
+        path: normalizedPath,
+        ...(cover ? { cover } : {}),
+        ...(author ? { authors: [author] } : {}),
+        ...(summary ? { summary } : {}),
+        status,
+        ...(matchedGenres.length > 0 ? { genres: matchedGenres } : {}),
+        layout: ChapterLayout.Flat,
+        chapters,
+      };
+    },
+
+    async chapter({ ctx, path }) {
+      const normalizedPath = storyPath(path);
+      const body = await fetchHtml(ctx, normalizedPath);
+      const $ = loadCheerio(body);
+
+      const $story = $('#storytext');
+      if ($story.length === 0) {
+        throw createPluginError(PluginError.EmptyContent, {
+          message:
+            'Chapter content not found. Site layout may have changed or the request was blocked.',
+        });
+      }
+
+      $story.find('script, style').remove();
+      const html = $story.html() || '';
+
+      return {
+        state: ChapterState.Ready,
+        contentType: ContentType.Novel,
+        html,
+      };
+    },
+
+    resolveUrl: ({ ctx, path }) => `${ctx.baseUrl}${storyPath(path)}`,
   },
   events => {
     events.handle(
       NekoriEvents.HomepageAction,
       ({ ctx, page, filters: selected, action }) =>
-        new FanFictionNet(ctx).browse(
-          page,
-          selected,
-          action.type === HomepageType.Latest,
-        ),
+        browse(ctx, page, selected, action.type === HomepageType.Latest),
     );
     events.handle(
       NekoriEvents.InputAutocomplete,
