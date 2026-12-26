@@ -13,6 +13,7 @@ import {
   type FilterNode,
   HomepageType,
   InputType,
+  isChallengeHtml,
   NekoriEvents,
   type Option,
   PluginError,
@@ -20,15 +21,46 @@ import {
   type Work,
   WorkStatus,
 } from '@nekori/api/plugin';
+import { getUserAgent } from '@nekori/utils';
+import { webview } from '@nekori/webview';
 import { type CheerioAPI, load as loadCheerio } from 'cheerio';
 
 const BASE_URL = 'https://www.fanfiction.net';
+const WEBVIEW_TIMEOUT_MS = 45_000;
+const WEBVIEW_CHALLENGE_WAIT_MS = 30_000;
 
-const HTML_HEADERS = {
-  Accept:
-    'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-};
+// The page title is no longer a Cloudflare challenge title.
+const WEBVIEW_READY_SCRIPT = `const title = (document.title || '').trim().toLowerCase();
+return (
+  title.length > 0 &&
+  ![
+    'bot verification',
+    'you are being redirected...',
+    'un instant...',
+    'one moment...',
+    'just a moment...',
+    'redirecting...',
+    'attention required! | cloudflare',
+  ].includes(title) &&
+  !/\\bcloudflare\\b/.test(title)
+);`;
+
+function browserHeaders(ctx: Context): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept:
+      'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Upgrade-Insecure-Requests': '1',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'none',
+    'Sec-Fetch-User': '?1',
+    Referer: `${ctx.baseUrl}/`,
+  };
+  const userAgent = getUserAgent();
+  if (userAgent) headers['User-Agent'] = userAgent;
+  return headers;
+}
 
 const GENRE_OPTIONS = [
   { label: 'Adventure', value: '6' },
@@ -231,12 +263,72 @@ function normalizeFandomPath(
   return undefined;
 }
 
+function isChallengeResponse(
+  response: Response,
+  body: string,
+  requestUrl: string,
+): boolean {
+  return (
+    response.headers.get('cf-mitigated')?.toLowerCase() === 'challenge' ||
+    isChallengeHtml(body, requestUrl, response.url || requestUrl)
+  );
+}
+
+async function fetchHtmlWithWebView(
+  ctx: Context,
+  url: string,
+): Promise<string | undefined> {
+  try {
+    const html = await webview.run(
+      {
+        signal: ctx.signal,
+        timeout: WEBVIEW_TIMEOUT_MS,
+        allowedOrigin: ctx.baseUrl,
+      },
+      async page => {
+        await page.load(url, {
+          headers: { 'Accept-Language': 'en-US,en;q=0.9' },
+          waitUntil: 'domcontentloaded',
+        });
+        await page.waitFor(WEBVIEW_READY_SCRIPT, null, {
+          timeout: WEBVIEW_CHALLENGE_WAIT_MS,
+          interval: 250,
+        });
+        return page.evaluate<string>(
+          'return document.documentElement.outerHTML;',
+        );
+      },
+    );
+    if (
+      typeof html !== 'string' ||
+      !html.trim() ||
+      isChallengeHtml(html, url, url)
+    ) {
+      return undefined;
+    }
+    return html;
+  } catch {
+    ctx.signal.throwIfAborted();
+    return undefined;
+  }
+}
+
 async function fetchHtml(ctx: Context, path: string): Promise<string> {
   const url = `${ctx.baseUrl}${path}`;
-  const response = checkResponse(
-    await ctx.fetch(url, { headers: HTML_HEADERS, signal: ctx.signal }),
-  );
+  const response = await ctx.fetch(url, {
+    headers: browserHeaders(ctx),
+    signal: ctx.signal,
+  });
   const body = await response.text();
+  if (isChallengeResponse(response, body, url)) {
+    const html = await fetchHtmlWithWebView(ctx, url);
+    if (html !== undefined) return html;
+    throw createPluginError(PluginError.Captcha, {
+      status: response.status || 403,
+      url: response.url || url,
+    });
+  }
+  checkResponse(response);
   assertNoChallenge(body, url, response.url);
   return body;
 }
@@ -734,7 +826,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction.Net',
-    version: '1.0.6',
+    version: '1.0.7',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,
