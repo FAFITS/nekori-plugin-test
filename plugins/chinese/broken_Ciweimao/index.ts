@@ -6,11 +6,11 @@ import {
   ContentType,
   type Context,
   definePlugin,
-  delay,
   type Details,
   HomepageType,
   InputType,
   NekoriEvents,
+  SettingPersistence,
   type Values,
   type Work,
   WorkStatus,
@@ -178,30 +178,17 @@ const SORT_OPTIONS = [
 const DEFAULT_REQUEST_DELAY_MS = 1000;
 const MAX_REQUEST_DELAY_MS = 10_000;
 
-let requestQueue: Promise<void> = Promise.resolve();
-let lastRequestAt = 0;
-
-async function waitForRequestSlot(ctx: Context): Promise<void> {
-  const raw = ctx.settings.ciweimaoRequestDelayMs;
-  const value = typeof raw === 'string' && !raw.trim() ? NaN : Number(raw);
-  const delayMs = Number.isFinite(value)
-    ? Math.min(MAX_REQUEST_DELAY_MS, Math.max(0, Math.floor(value)))
-    : DEFAULT_REQUEST_DELAY_MS;
-
-  const scheduled = requestQueue.then(async () => {
-    const wait = lastRequestAt + delayMs - Date.now();
-    if (wait > 0) await delay(wait, ctx.signal);
-    lastRequestAt = Date.now();
-  });
-  requestQueue = scheduled.catch(() => undefined);
-  await scheduled;
+function requestDelayMs(value: unknown): number {
+  const numeric =
+    typeof value === 'string' && !value.trim() ? NaN : Number(value);
+  if (!Number.isFinite(numeric)) return DEFAULT_REQUEST_DELAY_MS;
+  return Math.min(MAX_REQUEST_DELAY_MS, Math.max(0, Math.floor(numeric)));
 }
 
 class Ciweimao {
   constructor(private readonly ctx: Context) {}
 
   private async fetchDocument(url: string) {
-    await waitForRequestSlot(this.ctx);
     const response = await this.ctx.fetch(url, { signal: this.ctx.signal });
     if (!response.ok) {
       throw new Error(`Ciweimao request failed: HTTP ${response.status}`);
@@ -407,6 +394,7 @@ class Ciweimao {
         const content = this.parseChapterContent($);
         if (content) return content;
       } catch (error) {
+        if (this.ctx.signal.aborted) throw error;
         lastError = error;
       }
     }
@@ -517,6 +505,25 @@ export default definePlugin(
     imageRequestInit: {
       headers: { Referer: 'https://www.ciweimao.com/' },
     },
+    rateLimits({ settings }) {
+      const delayMs = requestDelayMs(settings.ciweimaoRequestDelayMs);
+      if (delayMs <= 0) return [];
+      return [{ permits: 1, periodMs: delayMs }];
+    },
+    getSettings: () => [
+      {
+        key: 'ciweimaoRequestDelayMs',
+        label:
+          'Thời gian chờ giữa các yêu cầu (ms, 0–10000; mặc định 1000; 0 = tắt)',
+        type: InputType.Number,
+        defaultValue: DEFAULT_REQUEST_DELAY_MS,
+        min: 0,
+        max: MAX_REQUEST_DELAY_MS,
+        step: 1,
+        persistence: SettingPersistence.Persistent,
+        requiresRestart: true,
+      },
+    ],
     renderHomepage: () => [
       { type: HomepageType.Popular },
       { type: HomepageType.Latest },
@@ -598,15 +605,6 @@ export default definePlugin(
         },
       ];
     },
-    getSettings: () => [
-      {
-        key: 'ciweimaoRequestDelayMs',
-        label:
-          'Thời gian chờ giữa các yêu cầu (ms, 0–10000; mặc định 1000; 0 = tắt)',
-        type: InputType.Text,
-        defaultValue: String(DEFAULT_REQUEST_DELAY_MS),
-      },
-    ],
     search: ({ ctx, page, filters, query }) =>
       listing(ctx, page, filters, query),
     details: ({ ctx, path }) => new Ciweimao(ctx).details(path),

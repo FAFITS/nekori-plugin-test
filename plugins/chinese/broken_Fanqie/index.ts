@@ -413,6 +413,7 @@ class Fanqie {
               attempt.error || 'Proxy returned empty chapter content';
             break;
           } catch (error) {
+            if (this.ctx.signal.aborted) throw error;
             proxyError = this.proxyErrorReason(error);
             if (retry >= retryCount || !this.isRetryableProxyError(error))
               break;
@@ -420,6 +421,7 @@ class Fanqie {
         }
         errors.push(`${host}: ${proxyError}`);
       } catch (error) {
+        if (this.ctx.signal.aborted) throw error;
         // Do not expose URLs/query tokens or cookies from native fetch errors.
         errors.push(`${host}: ${this.proxyErrorReason(error)}`);
       }
@@ -510,14 +512,24 @@ class Fanqie {
           signal: this.ctx.signal,
         });
         if (!response.ok) {
-          throw new Error(
+          lastHtml = '';
+          lastError = new Error(
             `Fanqie request failed (${chapterUrl}): HTTP ${response.status}`,
           );
+          if (
+            response.status < 500 &&
+            response.status !== 408 &&
+            response.status !== 429
+          ) {
+            break;
+          }
+          continue;
         }
         lastHtml = await response.text();
         lastError = undefined;
         if (extractInitialState(lastHtml)) break;
       } catch (error) {
+        if (this.ctx.signal.aborted) throw error;
         lastHtml = '';
         lastError = error;
       }
@@ -537,7 +549,10 @@ class Fanqie {
     if (cookie) {
       headers.Cookie = cookie;
     }
-    const response = await this.ctx.fetch(url, { headers });
+    const response = await this.ctx.fetch(url, {
+      headers,
+      signal: this.ctx.signal,
+    });
     if (!response.ok) {
       throw new Error(
         `Fanqie request failed (${url}): HTTP ${response.status}`,
@@ -1243,14 +1258,20 @@ export default definePlugin(
       {
         key: 'fanqieProxyRetryCount',
         label: 'Số lần thử lại mỗi proxy (0–3; mặc định 1)',
-        type: InputType.Text,
-        defaultValue: String(DEFAULT_PROXY_RETRY_COUNT),
+        type: InputType.Number,
+        defaultValue: DEFAULT_PROXY_RETRY_COUNT,
+        min: 0,
+        max: MAX_PROXY_RETRY_COUNT,
+        step: 1,
       },
       {
         key: 'fanqieRetryCount',
         label: 'Số lần thử lại trang chương trực tiếp (0–5; mặc định 2)',
-        type: InputType.Text,
-        defaultValue: String(DEFAULT_READER_RETRY_COUNT),
+        type: InputType.Number,
+        defaultValue: DEFAULT_READER_RETRY_COUNT,
+        min: 0,
+        max: MAX_READER_RETRY_COUNT,
+        step: 1,
       },
       {
         key: 'fanqieCookie',
