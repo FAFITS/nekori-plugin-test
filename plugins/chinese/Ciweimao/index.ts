@@ -177,20 +177,12 @@ const SORT_OPTIONS = [
 
 const DEFAULT_REQUEST_DELAY_MS = 1000;
 const MAX_REQUEST_DELAY_MS = 10_000;
-const REQUEST_DELAY_STEP_MS = 500;
 
 function requestDelayMs(value: unknown): number {
   const numeric =
     typeof value === 'string' && !value.trim() ? NaN : Number(value);
   if (!Number.isFinite(numeric)) return DEFAULT_REQUEST_DELAY_MS;
   return Math.min(MAX_REQUEST_DELAY_MS, Math.max(0, Math.floor(numeric)));
-}
-
-function requestDelaySetting(value: unknown): number {
-  return (
-    Math.round(requestDelayMs(value) / REQUEST_DELAY_STEP_MS) *
-    REQUEST_DELAY_STEP_MS
-  );
 }
 
 async function fetchDocument(ctx: Context, url: string) {
@@ -525,12 +517,13 @@ export default definePlugin(
     getSettings: ({ savedSettings }) => [
       {
         key: 'ciweimaoRequestDelayMs',
-        label: 'Khoảng nghỉ giữa các yêu cầu (ms)',
-        type: InputType.Range,
-        defaultValue: requestDelaySetting(savedSettings.ciweimaoRequestDelayMs),
+        label:
+          'Thời gian chờ giữa các yêu cầu (ms, 0–10000; mặc định 1000; 0 = tắt)',
+        type: InputType.Number,
+        defaultValue: requestDelayMs(savedSettings.ciweimaoRequestDelayMs),
         min: 0,
         max: MAX_REQUEST_DELAY_MS,
-        step: REQUEST_DELAY_STEP_MS,
+        step: 1,
         persistence: SettingPersistence.Persistent,
         requiresRestart: true,
       },

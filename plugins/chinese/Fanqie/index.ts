@@ -31,15 +31,6 @@ const MAX_READER_RETRY_COUNT = 5;
 const DEFAULT_PROXY_RETRY_COUNT = 1;
 const MAX_PROXY_RETRY_COUNT = 3;
 const READER_RETRY_DELAY_MS = 700;
-const retryOptions = (max: number) => [
-  { label: 'Không thử lại', value: '0' },
-  ...Array.from({ length: max }, (_, index) => ({
-    label: `Thử lại ${index + 1} lần`,
-    value: String(index + 1),
-  })),
-];
-const PROXY_RETRY_OPTIONS = retryOptions(MAX_PROXY_RETRY_COUNT);
-const READER_RETRY_OPTIONS = retryOptions(MAX_READER_RETRY_COUNT);
 const EXPECTED_READER_FONT = 'dc027189e0ba4cd';
 const LIBRARY_PAGE_SIZE = 18;
 const BOOK_INFO_CONCURRENCY = 4;
@@ -401,8 +392,7 @@ async function fetchFromProxy(
   const proxies = getProxyUrls(ctx);
   if (!proxies.length) return {};
   const retryCount = getRetryCount(
-    ctx,
-    'fanqieProxyRetryCount',
+    ctx.settings.fanqieProxyRetryCount,
     DEFAULT_PROXY_RETRY_COUNT,
     MAX_PROXY_RETRY_COUNT,
   );
@@ -485,16 +475,11 @@ function renderProxyPayload(
   };
 }
 
-function getRetryCount(
-  ctx: Context,
-  key: string,
-  fallback: number,
-  max: number,
-): number {
-  const raw = ctx.settings[key];
-  const value = typeof raw === 'string' && !raw.trim() ? NaN : Number(raw);
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(0, Math.floor(value)));
+function getRetryCount(value: unknown, fallback: number, max: number): number {
+  const numeric =
+    typeof value === 'string' && !value.trim() ? NaN : Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.min(max, Math.max(0, Math.floor(numeric)));
 }
 
 async function fetchReaderPage(
@@ -512,8 +497,7 @@ async function fetchReaderPage(
   if (cookie) headers.Cookie = cookie;
 
   const retryCount = getRetryCount(
-    ctx,
-    'fanqieRetryCount',
+    ctx.settings.fanqieRetryCount,
     DEFAULT_READER_RETRY_COUNT,
     MAX_READER_RETRY_COUNT,
   );
@@ -1276,8 +1260,8 @@ export default definePlugin(
           },
           {
             key: 'fanqieProxyTimeout',
-            label: 'Timeout proxy (giây)',
-            type: InputType.Range,
+            label: 'Thời gian chờ mỗi proxy (giây)',
+            type: InputType.Number,
             defaultValue: proxyTimeoutSeconds(savedSettings.fanqieProxyTimeout),
             min: 2,
             max: 60,
@@ -1286,9 +1270,15 @@ export default definePlugin(
           {
             key: 'fanqieProxyRetryCount',
             label: 'Số lần thử lại mỗi proxy',
-            type: InputType.Picker,
-            defaultValue: String(DEFAULT_PROXY_RETRY_COUNT),
-            options: PROXY_RETRY_OPTIONS,
+            type: InputType.Range,
+            defaultValue: getRetryCount(
+              savedSettings.fanqieProxyRetryCount,
+              DEFAULT_PROXY_RETRY_COUNT,
+              MAX_PROXY_RETRY_COUNT,
+            ),
+            min: 0,
+            max: MAX_PROXY_RETRY_COUNT,
+            step: 1,
           },
         ],
       },
@@ -1298,10 +1288,16 @@ export default definePlugin(
         children: [
           {
             key: 'fanqieRetryCount',
-            label: 'Số lần thử lại khi tải chương',
-            type: InputType.Picker,
-            defaultValue: String(DEFAULT_READER_RETRY_COUNT),
-            options: READER_RETRY_OPTIONS,
+            label: 'Số lần thử lại khi tải chương trực tiếp',
+            type: InputType.Range,
+            defaultValue: getRetryCount(
+              savedSettings.fanqieRetryCount,
+              DEFAULT_READER_RETRY_COUNT,
+              MAX_READER_RETRY_COUNT,
+            ),
+            min: 0,
+            max: MAX_READER_RETRY_COUNT,
+            step: 1,
           },
           {
             key: 'fanqieCookie',

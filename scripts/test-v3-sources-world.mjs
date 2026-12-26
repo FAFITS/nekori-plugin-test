@@ -352,10 +352,10 @@ test('Ciweimao and Fanqie expose the intended pacing and proxy controls', async 
   const delay = ciweimaoSettings.definitions.find(
     field => field.key === 'ciweimaoRequestDelayMs',
   );
-  assert.equal(delay.type, 'range');
+  assert.equal(delay.type, 'number');
   assert.equal(delay.min, 0);
   assert.equal(delay.max, 10_000);
-  assert.equal(delay.step, 500);
+  assert.equal(delay.step, 1);
   assert.equal(ciweimaoSettings.values.ciweimaoRequestDelayMs, 1000);
 
   const fanqie = (await fixture('chinese/Fanqie', 'fanqienovel.com', both, {}))
@@ -366,13 +366,27 @@ test('Ciweimao and Fanqie expose the intended pacing and proxy controls', async 
   );
   const proxyUrls = leaves.find(field => field.key === 'fanqieProxyUrl');
   const timeout = leaves.find(field => field.key === 'fanqieProxyTimeout');
+  const proxyRetry = leaves.find(
+    field => field.key === 'fanqieProxyRetryCount',
+  );
+  const readerRetry = leaves.find(field => field.key === 'fanqieRetryCount');
   assert.equal(proxyUrls.type, 'multitext');
   assert.deepEqual(fanqieSettings.values.fanqieProxyUrl, [
     'https://wanhoo.duckdns.org:10443/fanqie/api/content?item_id={itemId}&book_id={bookId}',
   ]);
-  assert.equal(timeout.type, 'range');
+  assert.equal(timeout.type, 'number');
   assert.equal(timeout.min, 2);
   assert.equal(timeout.max, 60);
   assert.equal(timeout.step, 1);
   assert.equal(fanqieSettings.values.fanqieProxyTimeout, 12);
+  assert.equal(proxyRetry.type, 'range');
+  assert.equal(proxyRetry.min, 0);
+  assert.equal(proxyRetry.max, 3);
+  assert.equal(proxyRetry.step, 1);
+  assert.equal(fanqieSettings.values.fanqieProxyRetryCount, 1);
+  assert.equal(readerRetry.type, 'range');
+  assert.equal(readerRetry.min, 0);
+  assert.equal(readerRetry.max, 5);
+  assert.equal(readerRetry.step, 1);
+  assert.equal(fanqieSettings.values.fanqieRetryCount, 2);
 });
