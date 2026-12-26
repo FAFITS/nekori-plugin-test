@@ -3,7 +3,7 @@
     "apiVersion": 3,
     "id": "fanqienovel.com",
     "name": "Fanqie",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "baseUrl": "https://fanqienovel.com",
     "lang": "中文, 汉语, 漢語",
     "outputTarget": "js",
