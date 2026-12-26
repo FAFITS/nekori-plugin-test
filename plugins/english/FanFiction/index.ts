@@ -1,5 +1,4 @@
 import {
-  assertNoChallenge,
   type Chapter,
   ChapterLayout,
   ChapterState,
@@ -18,59 +17,18 @@ import {
   type Option,
   PluginError,
   type Values,
-  type WebViewPage,
   type Work,
   WorkStatus,
 } from '@nekori/api/plugin';
 import { getUserAgent } from '@nekori/utils';
-import { webview } from '@nekori/webview';
 import { type CheerioAPI, load as loadCheerio } from 'cheerio';
 
 const BASE_URL = 'https://www.fanfiction.net';
-const WEBVIEW_HIDDEN_WAIT_MS = 5_000;
-const WEBVIEW_CHALLENGE_WAIT_MS = 180_000;
-const WEBVIEW_TIMEOUT_MS =
-  WEBVIEW_HIDDEN_WAIT_MS + WEBVIEW_CHALLENGE_WAIT_MS + 30_000;
-const WEBVIEW_POLL_MS = 250;
 
-// The page title is no longer a Cloudflare challenge title and the DOM has
-// finished parsing (a challenge redirect can change the title before the body).
-const WEBVIEW_READY_SCRIPT = `const title = (document.title || '').trim().toLowerCase();
-const ready =
-  document.readyState === 'interactive' || document.readyState === 'complete';
-return (
-  ready &&
-  title.length > 0 &&
-  ![
-    'bot verification',
-    'you are being redirected...',
-    'un instant...',
-    'one moment...',
-    'just a moment...',
-    'redirecting...',
-    'attention required! | cloudflare',
-  ].includes(title) &&
-  !/\\bcloudflare\\b/.test(title)
-);`;
-
-const WEBVIEW_SNAPSHOT_SCRIPT = `return {
-  html: document.documentElement ? document.documentElement.outerHTML : '',
-  url: location.href,
-};`;
-
-type WebViewSnapshot = { html: string; url: string };
-
-function browserHeaders(ctx: Context): Record<string, string> {
+function browserHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
-    Accept:
-      'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'Accept-Language': 'en-US,en;q=0.9',
-    'Upgrade-Insecure-Requests': '1',
-    'Sec-Fetch-Dest': 'document',
-    'Sec-Fetch-Mode': 'navigate',
-    'Sec-Fetch-Site': 'none',
-    'Sec-Fetch-User': '?1',
-    Referer: `${ctx.baseUrl}/`,
   };
   const userAgent = getUserAgent();
   if (userAgent) headers['User-Agent'] = userAgent;
@@ -318,161 +276,24 @@ function isChallengeResponse(
   );
 }
 
-function webViewErrorText(error: unknown): string {
-  if (!error || typeof error !== 'object') return '';
-  const candidate = error as { code?: unknown; message?: unknown };
-  return `${String(candidate.code ?? '')} ${String(candidate.message ?? '')}`;
-}
-
-function isWebViewTimeout(error: unknown): boolean {
-  const text = webViewErrorText(error);
-  return (
-    text.includes('WEBVIEW_TIMEOUT') ||
-    text.includes('WebView condition timed out')
-  );
-}
-
-function isWebViewNavigationChanged(error: unknown): boolean {
-  return webViewErrorText(error).includes('WEBVIEW_NAVIGATION_CHANGED');
-}
-
-async function readWebViewSnapshot(
-  page: WebViewPage,
-): Promise<WebViewSnapshot | undefined> {
-  const snapshot = await page.evaluate<WebViewSnapshot>(
-    WEBVIEW_SNAPSHOT_SCRIPT,
-  );
-  if (!snapshot || typeof snapshot.html !== 'string') return undefined;
-  return {
-    html: snapshot.html,
-    url: typeof snapshot.url === 'string' ? snapshot.url : '',
-  };
-}
-
-function usableWebViewHtml(
-  snapshot: WebViewSnapshot | undefined,
-  requestUrl: string,
-): string | undefined {
-  if (!snapshot || !snapshot.html.trim()) return undefined;
-  if (isChallengeHtml(snapshot.html, requestUrl, snapshot.url || requestUrl)) {
-    return undefined;
-  }
-  return snapshot.html;
-}
-
-async function tryReadWebViewHtml(
-  page: WebViewPage,
-  url: string,
-): Promise<string | undefined> {
-  try {
-    return usableWebViewHtml(await readWebViewSnapshot(page), url);
-  } catch (error) {
-    if (isWebViewNavigationChanged(error)) return undefined;
-    throw error;
-  }
-}
-
-async function waitForReadyWebViewHtml(
-  page: WebViewPage,
-  url: string,
-  timeoutMs: number,
-): Promise<string | undefined> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return undefined;
-    try {
-      await page.waitFor(WEBVIEW_READY_SCRIPT, null, {
-        timeout: remaining,
-        interval: WEBVIEW_POLL_MS,
-      });
-      const html = await tryReadWebViewHtml(page, url);
-      if (html) return html;
-      // Readiness was true but the snapshot still was not usable (for example
-      // a document navigation raced the snapshot). Poll again within budget.
-    } catch (error) {
-      if (isWebViewTimeout(error)) return undefined;
-      if (!isWebViewNavigationChanged(error)) throw error;
-    }
-    const pause = Math.min(WEBVIEW_POLL_MS, deadline - Date.now());
-    if (pause <= 0) return undefined;
-    await new Promise<void>(resolve => setTimeout(resolve, pause));
-  }
-}
-
-async function fetchHtmlWithWebView(
-  ctx: Context,
-  url: string,
-): Promise<string | undefined> {
-  try {
-    return await webview.run(
-      {
-        signal: ctx.signal,
-        timeout: WEBVIEW_TIMEOUT_MS,
-        allowedOrigin: ctx.baseUrl,
-      },
-      async page => {
-        await page.load(url, {
-          headers: { 'Accept-Language': 'en-US,en;q=0.9' },
-          waitUntil: 'domcontentloaded',
-        });
-
-        let html = await tryReadWebViewHtml(page, url);
-        if (html) return html;
-
-        // Let a purely automatic JS challenge finish while still hidden.
-        html = await waitForReadyWebViewHtml(page, url, WEBVIEW_HIDDEN_WAIT_MS);
-        if (html) return html;
-
-        // Interactive challenges (Turnstile) need a visible, foreground page.
-        // Android requires a foreground Activity; Electron shows its window.
-        await page.show();
-        try {
-          html = await waitForReadyWebViewHtml(
-            page,
-            url,
-            WEBVIEW_CHALLENGE_WAIT_MS,
-          );
-          return html;
-        } finally {
-          await page.hide().catch(() => undefined);
-        }
-      },
-    );
-  } catch {
-    ctx.signal.throwIfAborted();
-    return undefined;
-  }
-}
+const CHALLENGE_MESSAGE =
+  'FanFiction.Net đang yêu cầu xác minh Cloudflare (Just a moment...). Hãy mở trang trong WebView của ứng dụng để vượt xác minh rồi thử lại.';
 
 async function fetchHtml(ctx: Context, path: string): Promise<string> {
   const url = `${ctx.baseUrl}${path}`;
-  let response: Response;
-  try {
-    response = await ctx.fetch(url, {
-      headers: browserHeaders(ctx),
-      signal: ctx.signal,
-    });
-  } catch (error) {
-    ctx.signal.throwIfAborted();
-    // Android's native Cloudflare interceptor can reject its hidden WebView
-    // attempt (for example when the site asks for interaction). Give the
-    // plugin WebView a visible chance to complete verification too.
-    const html = await fetchHtmlWithWebView(ctx, url);
-    if (html !== undefined) return html;
-    throw error;
-  }
+  const response = await ctx.fetch(url, {
+    headers: browserHeaders(),
+    signal: ctx.signal,
+  });
   const body = await response.text();
   if (isChallengeResponse(response, body, url)) {
-    const html = await fetchHtmlWithWebView(ctx, url);
-    if (html !== undefined) return html;
     throw createPluginError(PluginError.Captcha, {
       status: response.status || 403,
       url: response.url || url,
+      message: CHALLENGE_MESSAGE,
     });
   }
   checkResponse(response);
-  assertNoChallenge(body, url, response.url);
   return body;
 }
 
@@ -1033,7 +854,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction.Net',
-    version: '1.0.9',
+    version: '1.0.10',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,
