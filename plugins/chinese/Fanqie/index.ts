@@ -15,7 +15,6 @@ import {
   type Work,
   WorkStatus,
 } from '@nekori/api/plugin';
-import { webview } from '@nekori/webview';
 import { load as loadCheerio } from 'cheerio';
 
 import { decodeLibraryFont, decodeReaderFont, hasPuaChars } from './fonts';
@@ -32,7 +31,6 @@ const MAX_READER_RETRY_COUNT = 5;
 const DEFAULT_PROXY_RETRY_COUNT = 1;
 const MAX_PROXY_RETRY_COUNT = 3;
 const READER_RETRY_DELAY_MS = 700;
-const READER_WEBVIEW_TIMEOUT_MS = 20_000;
 const EXPECTED_READER_FONT = 'dc027189e0ba4cd';
 const LIBRARY_PAGE_SIZE = 18;
 const BOOK_INFO_CONCURRENCY = 4;
@@ -560,38 +558,6 @@ class Fanqie {
     return { html: lastHtml, error: lastError };
   }
 
-  private async fetchReaderPageInWebView(
-    itemId: string,
-    bookId?: string,
-  ): Promise<string> {
-    const chapterUrl = bookId
-      ? `${SITE}/reader/${itemId}?book_id=${bookId}`
-      : `${SITE}/reader/${itemId}`;
-    try {
-      return await webview.run(
-        {
-          signal: this.ctx.signal,
-          timeout: READER_WEBVIEW_TIMEOUT_MS,
-          allowedOrigin: SITE,
-        },
-        async page => {
-          await page.load(chapterUrl, { waitUntil: 'domcontentloaded' });
-          await page.waitFor(
-            "var state=window.__INITIAL_STATE__;var data=state&&state.reader&&state.reader.chapterData;return !!(data&&typeof data.content==='string'&&data.content.trim());",
-            undefined,
-            { timeout: READER_WEBVIEW_TIMEOUT_MS - 5_000 },
-          );
-          return page.evaluate<string>(
-            'return document.documentElement.outerHTML;',
-          );
-        },
-      );
-    } catch (error) {
-      if (this.ctx.signal.aborted) throw error;
-      return '';
-    }
-  }
-
   private async fetchTextStrict(
     url: string,
     referer = `${SITE}/`,
@@ -1062,15 +1028,7 @@ class Fanqie {
     let bookId =
       chapterPath.match(/[?&]book_id=(\d+)/)?.[1] || this.extractNovelId(work);
     const directAttempt = await this.fetchReaderPage(itemId, bookId, cookie);
-    let html = directAttempt.html;
-    let directSource = 'Fanqie Web';
-    if (!hasReaderChapterData(html)) {
-      const webViewHtml = await this.fetchReaderPageInWebView(itemId, bookId);
-      if (hasReaderChapterData(webViewHtml)) {
-        html = webViewHtml;
-        directSource = 'Fanqie WebView';
-      }
-    }
+    const html = directAttempt.html;
     if (directAttempt.error && !html) {
       const proxyAttempt = await this.fetchFromProxy(itemId, bookId);
       if (proxyAttempt.result) return proxyAttempt.result;
@@ -1189,7 +1147,7 @@ class Fanqie {
     return {
       state: ChapterState.Ready,
       contentType: ContentType.Novel,
-      html: this.withSourceAttribution(contentHtml, directSource),
+      html: this.withSourceAttribution(contentHtml, 'Fanqie Web'),
     };
   }
 
@@ -1227,7 +1185,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanqienovel.com',
     name: 'Fanqie',
-    version: '1.1.5',
+    version: '1.1.4',
     baseUrl: SITE,
     assets: { icon: 'icon.png' },
     imageRequestInit: {
