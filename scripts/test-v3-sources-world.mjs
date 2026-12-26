@@ -331,7 +331,7 @@ test('Ciweimao, Faloo, Fanqie: illustrated and checkpoint chapters stay ContentT
       })};</script>`,
     })
   ).plugin;
-  await fanqie.settingSet({ storageKey: 'fanqieProxyUrl', value: '' });
+  await fanqie.settingSet({ storageKey: 'fanqieProxyUrl', value: [] });
   assert.equal(
     (await fanqie.chapter({ work: '/page/123', path: '/reader/10' }))
       .contentType,
@@ -343,4 +343,36 @@ test('Ciweimao, Faloo, Fanqie: illustrated and checkpoint chapters stay ContentT
   });
   assert.equal(fqCp.state, 'checkpoint');
   assert.equal(fqCp.contentType, 'novel');
+});
+
+test('Ciweimao and Fanqie expose the intended pacing and proxy controls', async () => {
+  const ciweimao = (await fixture('chinese/Ciweimao', 'ciweimao.com', both, {}))
+    .plugin;
+  const ciweimaoSettings = await ciweimao.settings();
+  const delay = ciweimaoSettings.definitions.find(
+    field => field.key === 'ciweimaoRequestDelayMs',
+  );
+  assert.equal(delay.type, 'range');
+  assert.equal(delay.min, 0);
+  assert.equal(delay.max, 10_000);
+  assert.equal(delay.step, 500);
+  assert.equal(ciweimaoSettings.values.ciweimaoRequestDelayMs, 1000);
+
+  const fanqie = (await fixture('chinese/Fanqie', 'fanqienovel.com', both, {}))
+    .plugin;
+  const fanqieSettings = await fanqie.settings();
+  const leaves = fanqieSettings.definitions.flatMap(
+    field => field.children || [field],
+  );
+  const proxyUrls = leaves.find(field => field.key === 'fanqieProxyUrl');
+  const timeout = leaves.find(field => field.key === 'fanqieProxyTimeout');
+  assert.equal(proxyUrls.type, 'multitext');
+  assert.deepEqual(fanqieSettings.values.fanqieProxyUrl, [
+    'https://wanhoo.duckdns.org:10443/fanqie/api/content?item_id={itemId}&book_id={bookId}',
+  ]);
+  assert.equal(timeout.type, 'range');
+  assert.equal(timeout.min, 2);
+  assert.equal(timeout.max, 60);
+  assert.equal(timeout.step, 1);
+  assert.equal(fanqieSettings.values.fanqieProxyTimeout, 12);
 });
