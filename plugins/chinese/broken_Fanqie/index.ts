@@ -684,7 +684,11 @@ async function browse(
     ),
   );
 
-  return { items: novels, hasNextPage: novels.length > 0 };
+  return {
+    items: novels,
+    hasNextPage:
+      typeof data?.has_more === 'boolean' ? data.has_more : novels.length > 0,
+  };
 }
 
 async function searchByTitle(
