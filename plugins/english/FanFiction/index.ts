@@ -238,6 +238,35 @@ function filterText(filters: Values | undefined, key: string): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+// The filter keeps stable labels/values; the site uses different numeric codes.
+const LENGTH_VALUES: Record<string, string> = {
+  '1': '11',
+  '2': '51',
+  '3': '1',
+  '4': '5',
+  '5': '10',
+  '6': '20',
+  '7': '40',
+  '8': '60',
+  '9': '100',
+};
+
+const SEARCH_SORT_VALUES: Record<string, string> = {
+  '1': 'dateupdate',
+  '2': 'datesubmit',
+};
+
+const categoryIds = new Map<string, string>();
+
+function selectedFandomPaths(selected: Values | undefined): string[] {
+  return Array.isArray(selected?.fandoms)
+    ? selected.fandoms
+        .filter((value): value is string => typeof value === 'string')
+        .map(value => value.trim())
+        .filter(Boolean)
+    : [];
+}
+
 function normalizeFandomPath(
   value: string,
   allowDirectory = false,
@@ -597,7 +626,7 @@ function parseNovels($: CheerioAPI, baseUrl: string): Work[] {
   return novels;
 }
 
-function applyDiscoveryParams(
+function applyBrowseParams(
   params: URLSearchParams,
   selected: Values | undefined,
   showLatest: boolean,
@@ -615,10 +644,47 @@ function applyDiscoveryParams(
   if (genre && genre !== '0') params.set('g1', genre);
   const genreB = filterText(selected, 'genreB');
   if (genreB && genreB !== '0') params.set('g2', genreB);
-  const length = filterText(selected, 'length');
-  if (length && length !== '0') params.set('len', length);
+  const length = LENGTH_VALUES[filterText(selected, 'length')];
+  if (length) params.set('len', length);
   const status = filterText(selected, 'status');
   if (status && status !== '0') params.set('s', status);
+}
+
+function applySearchParams(
+  params: URLSearchParams,
+  selected: Values | undefined,
+  categoryId?: string,
+): void {
+  if (categoryId) params.set('categoryid', categoryId);
+  const sort = SEARCH_SORT_VALUES[filterText(selected, 'sort')];
+  if (sort) params.set('sort', sort);
+  const rating = filterText(selected, 'rating');
+  if (rating) params.set('censorid', rating);
+  const language = filterText(selected, 'language');
+  if (language && language !== '0') params.set('languageid', language);
+  const genre = filterText(selected, 'genre');
+  if (genre && genre !== '0') params.set('genreid1', genre);
+  const genreB = filterText(selected, 'genreB');
+  if (genreB && genreB !== '0') params.set('genreid2', genreB);
+  const status = filterText(selected, 'status');
+  if (status && status !== '0') params.set('statusid', status);
+}
+
+async function resolveCategoryId(
+  ctx: Context,
+  fandomPath: string,
+): Promise<string> {
+  const cached = categoryIds.get(fandomPath);
+  if (cached) return cached;
+  const body = await fetchHtml(ctx, fandomPath);
+  const match = body.match(/\bcid1\s*[:=]\s*(\d+)/);
+  if (!match) {
+    throw new Error(
+      `Could not find the FanFiction category ID for ${fandomPath}.`,
+    );
+  }
+  categoryIds.set(fandomPath, match[1]);
+  return match[1];
 }
 
 class FanFictionNet {
@@ -629,12 +695,7 @@ class FanFictionNet {
     selected: Values | undefined,
     latest: boolean,
   ): Promise<{ items: Work[]; hasNextPage: boolean }> {
-    const selectedFandoms = Array.isArray(selected?.fandoms)
-      ? selected.fandoms
-          .filter((value): value is string => typeof value === 'string')
-          .map(value => value.trim())
-          .filter(Boolean)
-      : [];
+    const selectedFandoms = selectedFandomPaths(selected);
     const paths = selectedFandoms.length
       ? selectedFandoms
       : ['/book/Harry-Potter/'];
@@ -645,7 +706,7 @@ class FanFictionNet {
     ];
 
     const params = new URLSearchParams();
-    applyDiscoveryParams(params, selected, latest);
+    applyBrowseParams(params, selected, latest);
     if (pageNo > 1) params.set('p', String(pageNo));
 
     const query = params.toString();
@@ -671,18 +732,50 @@ class FanFictionNet {
     pageNo: number,
     selected: Values | undefined,
   ): Promise<{ items: Work[]; hasNextPage: boolean }> {
-    const params = new URLSearchParams({
-      keywords: searchTerm.trim(),
-      ready: '1',
-      type: 'story',
-    });
-    if (pageNo > 1) params.set('ppage', String(pageNo));
-    if (selected && Object.keys(selected).length)
-      applyDiscoveryParams(params, selected, false);
+    const keyword = searchTerm.trim();
+    const hasFilters = Boolean(selected && Object.keys(selected).length);
+    // FanFiction's /search endpoint requires keywords. Filter-only submissions
+    // browse the selected fandom(s) with the same filters instead.
+    if (!keyword && hasFilters) return this.browse(pageNo, selected, false);
 
-    const body = await fetchHtml(this.ctx, `/search/?${params.toString()}`);
-    const items = parseNovels(loadCheerio(body), this.ctx.baseUrl);
-    return { items, hasNextPage: items.length > 0 };
+    const selectedFandoms = selectedFandomPaths(selected);
+    const fandomPaths = selectedFandoms.length
+      ? [
+          ...new Set(
+            await Promise.all(
+              selectedFandoms.map(path => resolveFandomPath(this.ctx, path)),
+            ),
+          ),
+        ]
+      : [];
+    const categoryIdList = fandomPaths.length
+      ? [
+          ...new Set(
+            await Promise.all(
+              fandomPaths.map(path => resolveCategoryId(this.ctx, path)),
+            ),
+          ),
+        ]
+      : [undefined];
+
+    const novels: Work[] = [];
+    const seen = new Set<string>();
+    for (const categoryId of categoryIdList) {
+      const params = new URLSearchParams({
+        keywords: keyword,
+        ready: '1',
+        type: 'story',
+      });
+      if (pageNo > 1) params.set('ppage', String(pageNo));
+      applySearchParams(params, selected, categoryId);
+      const body = await fetchHtml(this.ctx, `/search/?${params.toString()}`);
+      for (const novel of parseNovels(loadCheerio(body), this.ctx.baseUrl)) {
+        if (seen.has(novel.path)) continue;
+        seen.add(novel.path);
+        novels.push(novel);
+      }
+    }
+    return { items: novels, hasNextPage: novels.length > 0 };
   }
 
   async details(novelPath: string): Promise<Details> {
@@ -826,7 +919,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction.Net',
-    version: '1.0.7',
+    version: '1.0.8',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,
