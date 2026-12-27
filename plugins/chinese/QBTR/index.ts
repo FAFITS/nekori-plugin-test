@@ -32,10 +32,14 @@ function siteUrl(ctx: Context, path: string): URL {
 
 function imageUrl(raw: string | undefined, base: string) {
   if (!raw?.trim()) return undefined;
-  const url = new URL(raw, base);
-  return /^https?:$/.test(url.protocol) && !url.username && !url.password
-    ? url.href
-    : undefined;
+  try {
+    const url = new URL(raw, base);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password
+      ? url.href
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function document(
@@ -74,7 +78,8 @@ async function document(
   const html = utf8 ? decoder.decode(bytes) : decodeGbk(bytes);
   if (!html.trim()) throw new Error('QBTR: empty response.');
   if (
-    /cf-chl-|id=["']challenge-form["']|\/cdn-cgi\/challenge-platform\//i.test(
+    response.headers.get('cf-mitigated') === 'challenge' ||
+    /<title[^>]*>\s*(?:Just a moment|Attention Required!)[^<]*<\/title>|window\._cf_chl_opt|id=["']challenge-form["']|\/cdn-cgi\/challenge-platform\/h\//i.test(
       html,
     )
   ) {
@@ -174,9 +179,8 @@ async function search(
   ) {
     return { items: [], hasNextPage: false };
   }
-  if (page === 1) return workPage(ctx, first.$, page, true);
-
   const firstPage = workPage(ctx, first.$, 1, true);
+  if (page === 1) return firstPage;
   if (!firstPage.hasNextPage) return { items: [], hasNextPage: false };
   const links = pageLinks(ctx, first.$);
   const searchId =
@@ -194,20 +198,12 @@ async function search(
   return workPage(ctx, $, page, true);
 }
 
-function escapeHtml(text: string) {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 export default definePlugin(
   {
     apiVersion: 3,
     id: 'qbtr.cc',
     name: 'QBTR · 全本同人小说',
-    version: '1.0.0',
+    version: '1.0.1',
     baseUrl: BASE_URL,
     hostPermissions: [BASE_URL + '/*'],
     assets: { icon: 'icon.svg' },
@@ -226,11 +222,11 @@ export default definePlugin(
     getFilters: () => [
       {
         key: 'category',
-        label: '分类 (Category; empty search browses fan fiction by default)',
+        label: '分类 (Category)',
         type: InputType.Picker,
         defaultValue: '0',
         options: [
-          { label: '全部 (All)', value: '0' },
+          { label: '全部 (All — keyword search)', value: '0' },
           { label: '同人小说 (Fan Fiction)', value: '2' },
           { label: '常规小说 (Original Novels)', value: '12' },
         ],
@@ -318,22 +314,26 @@ export default definePlugin(
           'script, style, iframe, object, embed, form, input, button, link, meta, svg, [hidden], [style*="display:none"], [style*="display: none"]',
         )
         .remove();
-      // Rebuild only readable markup. Never execute site scripts/event handlers.
+      // Keep readable markup; let Cheerio serialize attributes safely.
       content.find('*').each((_, element) => {
         const node = $(element);
         const tag = element.tagName.toLowerCase();
-        if (tag === 'img') {
-          const src = imageUrl(
-            node.attr('data-original') ||
-              node.attr('data-src') ||
-              node.attr('src'),
-            url.href,
-          );
-          node.replaceWith(src ? `<img src="${escapeHtml(src)}">` : '');
-          return;
-        }
+        const src =
+          tag === 'img'
+            ? imageUrl(
+                node.attr('data-original') ||
+                  node.attr('data-src') ||
+                  node.attr('src'),
+                url.href,
+              )
+            : undefined;
         for (const attribute of Object.keys(element.attribs)) {
           node.removeAttr(attribute);
+        }
+        if (tag === 'img') {
+          if (src) node.attr('src', src);
+          else node.remove();
+          return;
         }
         if (
           !/^(p|br|div|span|strong|em|b|i|h[1-6]|blockquote|ruby|rt|rp)$/.test(
