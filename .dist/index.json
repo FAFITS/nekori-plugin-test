@@ -1,6 +1,23 @@
 [
   {
     "apiVersion": 3,
+    "id": "qbtr.cc",
+    "name": "QBTR · 全本同人小说",
+    "version": "1.0.0",
+    "baseUrl": "https://qbtr.cc",
+    "lang": "中文, 汉语, 漢語",
+    "defaultContentType": "novel",
+    "hostPermissions": [
+      "https://qbtr.cc/*"
+    ],
+    "outputTarget": "js",
+    "url": "https://raw.githubusercontent.com/FAFITS/nekori-plugin-test/nekori/v3/.js/plugins/chinese/QBTR.js",
+    "assets": {
+      "iconUrl": "https://raw.githubusercontent.com/FAFITS/nekori-plugin-test/nekori/v3/public/static/src/qbtr.cc/icon.svg"
+    }
+  },
+  {
+    "apiVersion": 3,
     "id": "archiveofourown",
     "name": "Archive Of Our Own",
     "version": "2.0.5",
