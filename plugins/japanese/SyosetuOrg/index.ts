@@ -50,35 +50,36 @@ const filters = [
   {
     key: 'keyword',
     type: InputType.Text,
-    label: 'Từ khóa (キーワード)',
+    label: 'キーワード (Keyword)',
     defaultValue: '',
   },
   {
     key: 'browse',
     type: InputType.Picker,
-    label: 'Chế độ duyệt (モード)',
+    label: '表示モード (Browse mode)',
     defaultValue: 'popular',
     options: [
-      { label: 'Đánh giá cao (総合評価順)', value: 'popular' },
-      { label: 'Mới cập nhật (更新順)', value: 'latest' },
-      { label: 'Bảng xếp hạng (ランキング)', value: 'rank' },
-      { label: 'Trang chủ (トップ)', value: 'top' },
+      { label: '総合評価順 (Highest rated)', value: 'popular' },
+      { label: '更新順 (Recently updated)', value: 'latest' },
+      { label: 'ランキング (Rankings)', value: 'rank' },
+      { label: 'トップ (Homepage)', value: 'top' },
     ],
   },
   {
     key: 'gensaku',
     type: InputType.Picker,
-    label: 'Thể loại gốc (原作)',
+    label: '原作 (Original work)',
     defaultValue: '',
     options: [
-      { label: 'Tất cả (すべて)', value: '' },
-      { label: 'Original (オリジナル)', value: '原作：オリジナル' },
+      { label: 'すべて (All)', value: '' },
+      { label: 'オリジナル (Original)', value: '原作：オリジナル' },
     ],
   },
   {
     key: 'customGensaku',
     type: InputType.Text,
-    label: 'Tác phẩm gốc tùy chỉnh (vd: 東方Project)',
+    label:
+      '任意の原作名：例「東方Project」 (Custom original work, e.g. Touhou Project)',
     defaultValue: '',
   },
 ] satisfies readonly FilterNode[];
@@ -88,53 +89,55 @@ const settings = [
     key: 'syosetuOrgProxyUrl',
     type: InputType.Text,
     label:
-      'Proxy / Mirror URL (tùy chọn khi dùng IP ngoài Nhật Bản; hỗ trợ {url}, {encodedUrl} hoặc base URL)',
+      'プロキシ／ミラーURL：日本国外からの接続用・任意 (Optional proxy/mirror URL for access from outside Japan; supports {url}, {encodedUrl}, or a base URL)',
     defaultValue: '',
   },
   {
     key: 'syosetuOrgCookie',
     type: InputType.Password,
     label:
-      'Cookie tùy chỉnh (tùy chọn: cf_clearance=...; over18=off; autologin=...)',
+      'カスタムCookie：任意 (Optional custom cookie: cf_clearance=...; over18=off; autologin=...)',
     defaultValue: '',
   },
   {
     key: 'syosetuOrgAllowR18',
     type: InputType.Switch,
-    label: 'Cho phép R-18 (gửi cookie over18=off & hỗ trợ h.syosetu.org)',
+    label:
+      'R-18を許可 (Allow R-18; sends over18=off and supports h.syosetu.org)',
     defaultValue: true,
   },
   {
     key: 'syosetuOrgIncludeAuthorNotes',
     type: InputType.Switch,
-    label: 'Hiển thị lời tác giả (前書き / 後書き)',
+    label: '前書き・後書きを表示 (Show author notes)',
     defaultValue: true,
   },
   {
     key: 'syosetuOrgFetchStatus',
     type: InputType.Switch,
     label:
-      'Tải thêm trang ?mode=ss_detail để lấy trạng thái truyện (tốn thêm 1 request)',
+      '作品の状態を追加取得：追加リクエスト1回 (Fetch status via ?mode=ss_detail; one extra request)',
     defaultValue: false,
   },
   {
     key: 'syosetuOrgInteractiveVerification',
     type: InputType.Switch,
-    label: 'Open a browser for manual website verification (up to 90 seconds)',
+    label:
+      'ブラウザで手動認証：最大90秒 (Manual browser verification, up to 90 seconds)',
     defaultValue: false,
   },
   {
     key: 'syosetuOrgRequestDelay',
     type: InputType.Picker,
-    label: 'Khoảng cách giữa các request (ms)',
+    label: 'リクエスト間隔：ミリ秒 (Request interval, ms)',
     defaultValue: '1000',
     requiresRestart: true,
     options: [
-      { label: 'Không giới hạn (0 ms)', value: '0' },
-      { label: '500 ms', value: '500' },
-      { label: '1000 ms (khuyên dùng)', value: '1000' },
-      { label: '1500 ms (an toàn)', value: '1500' },
-      { label: '2500 ms', value: '2500' },
+      { label: '待機なし (No delay, 0 ms)', value: '0' },
+      { label: '500ミリ秒 (500 ms)', value: '500' },
+      { label: '1000ミリ秒・推奨 (1000 ms, recommended)', value: '1000' },
+      { label: '1500ミリ秒・控えめ (1500 ms, conservative)', value: '1500' },
+      { label: '2500ミリ秒 (2500 ms)', value: '2500' },
     ],
   },
 ] satisfies readonly SettingNode[];
@@ -324,11 +327,11 @@ function buildOriginUrl(pathOrUrl: string): string {
       url.username ||
       url.password
     )
-      throw new Error('Hameln: invalid source URL.');
+      throw new Error('ソースURLが不正です (Hameln: invalid source URL.)');
     return url.href;
   }
   if (/^[a-z][a-z\d+.-]*:/i.test(normalized))
-    throw new Error('Hameln: invalid source URL.');
+    throw new Error('ソースURLが不正です (Hameln: invalid source URL.)');
   if (/^\/?r18\//i.test(normalized)) {
     const stripped = normalized.replace(/^\/?r18/i, '');
     return `${R18_BASE_URL}${stripped.startsWith('/') ? stripped : `/${stripped}`}`;
@@ -349,7 +352,7 @@ function applyProxy(ctx: Context, targetUrl: string): string {
       .replace(/\{url\}/gi, targetUrl);
     const url = new URL(expanded);
     if (!/^https?:$/.test(url.protocol) || url.username || url.password)
-      throw new Error('Hameln: invalid proxy URL.');
+      throw new Error('プロキシURLが不正です (Hameln: invalid proxy URL.)');
     return url.href;
   }
 
@@ -357,7 +360,9 @@ function applyProxy(ctx: Context, targetUrl: string): string {
     return targetUrl.replace(/^https?:\/\/(?:h\.)?syosetu\.org/i, proxy);
   }
 
-  throw new Error('Hameln: proxy URL must be an HTTP(S) URL.');
+  throw new Error(
+    'プロキシにはHTTP(S)のURLを指定してください (Hameln: proxy URL must be an HTTP(S) URL.)',
+  );
 }
 
 function requestCookies(ctx: Context, allowR18: boolean): string {
@@ -425,20 +430,19 @@ function detectBlockReason(
 function formatBlockMessage(reason: BlockReason, status: number): string {
   if (reason === 'geo_blocked') {
     return (
-      `Truy cập syosetu.org bị Cloudflare WAF chặn (HTTP ${status} - Sorry, you have been blocked). ` +
-      'Trang web hiện chặn một số dải IP ngoài Nhật Bản hoặc datacenter/CORS proxy công cộng. ' +
-      'Hãy đổi mạng/VPN sạch hơn hoặc cấu hình Proxy/Mirror URL trong cài đặt plugin.'
+      'Cloudflare WAFによりsyosetu.orgへのアクセスが拒否されました。日本国外のIPやデータセンター・公開プロキシが制限されている可能性があります。別のネットワークを使用するか、プロキシ／ミラーURL設定を確認してください ' +
+      `(Access to syosetu.org is blocked by Cloudflare WAF, HTTP ${status}. Some overseas IP ranges, datacenters, or public proxies may be restricted. Try another network or check the proxy/mirror URL setting.)`
     );
   }
   if (reason === 'cf_challenge') {
     return (
-      'syosetu.org yêu cầu xác minh Cloudflare Managed Challenge (Just a moment...). ' +
-      'Bật “Open a browser for manual website verification” trong cài đặt plugin để xác minh trực tiếp, rồi thử tải lại. Không có cơ chế tự động giải CAPTCHA.'
+      'Cloudflareの手動認証が必要です。設定の「ブラウザで手動認証」を有効にして認証を完了し、再試行してください。CAPTCHAの自動解決は行いません ' +
+      '(Cloudflare verification is required. Enable "Manual browser verification" in source settings, complete verification, and retry. CAPTCHAs are not solved automatically.)'
     );
   }
   return (
-    'Tác phẩm R-18 yêu cầu xác nhận độ tuổi (over18=off). ' +
-    'Hãy bật tùy chọn Cho phép R-18 trong cài đặt plugin hoặc xác nhận trong WebView.'
+    'R-18作品の閲覧には年齢確認が必要です。設定の「R-18を許可」を有効にするか、WebViewで確認してください ' +
+    '(Age confirmation is required for R-18 works. Enable "Allow R-18" in source settings or confirm your age in the WebView; over18=off.)'
   );
 }
 
@@ -545,14 +549,16 @@ function parseListingPage(html: string, page: number, currentUrl: string) {
   const items = parseNovelList(html);
   if (!items.length)
     throw new Error(
-      'Hameln: novel listing was not found or its layout changed.',
+      '作品一覧が見つからないか、ページ構成が変更されています (Hameln: novel listing was not found or its layout changed.)',
     );
   const active = $('div.paging strong, .pagination [aria-current="page"]')
     .first()
     .text()
     .trim();
   if (/^\d+$/.test(active) && Number(active) !== page)
-    throw new Error('Hameln returned a different result page.');
+    throw new Error(
+      '指定とは異なる検索結果ページが返されました (Hameln returned a different result page.)',
+    );
   const current = new URL(currentUrl);
   const hasNextPage = $(
     '.paging a[href], .pagination a[href], .pager a[href], a[rel="next"]',
@@ -986,10 +992,13 @@ class SyosetuOrgPlugin {
 
       if (!response.ok) {
         throw new Error(
-          `Hameln request failed (${targetUrl}): HTTP ${response.status}`,
+          `リクエストに失敗しました (Hameln request failed: ${targetUrl}; HTTP ${response.status})`,
         );
       }
-      if (!html.trim()) throw new Error('Hameln returned empty content.');
+      if (!html.trim())
+        throw new Error(
+          '空の内容が返されました (Hameln returned empty content.)',
+        );
 
       return {
         html,
@@ -998,7 +1007,9 @@ class SyosetuOrgPlugin {
       };
     }
 
-    throw new Error(`Hameln request failed (${targetUrl})`);
+    throw new Error(
+      `リクエストに失敗しました (Hameln request failed: ${targetUrl})`,
+    );
   }
 
   private assertPageReady(res: PageFetchResult): void {
@@ -1010,7 +1021,9 @@ class SyosetuOrgPlugin {
         res.html,
       )
     ) {
-      throw new Error('Tác phẩm đã bị tác giả xóa hoặc đặt ở chế độ riêng tư.');
+      throw new Error(
+        '作品は削除されたか非公開に設定されています (The work was removed or made private.)',
+      );
     }
   }
 
@@ -1120,11 +1133,13 @@ class SyosetuOrgPlugin {
   async details(novelPath: string): Promise<Details> {
     const ref = parseTargetRef(novelPath);
     if (!ref) {
-      throw new Error(`Invalid Hameln novel path: ${novelPath}`);
+      throw new Error(
+        `作品のパスが不正です (Invalid Hameln novel path: ${novelPath})`,
+      );
     }
     if (ref.isR18 && !settingBool(this.ctx, 'syosetuOrgAllowR18', true)) {
       throw new Error(
-        'Hameln: R-18 works are disabled in this source settings.',
+        'このソース設定ではR-18作品が無効になっています (Hameln: R-18 works are disabled in this source settings.)',
       );
     }
 
@@ -1158,7 +1173,10 @@ class SyosetuOrgPlugin {
         .replace(/\s*-\s*ハーメルン\s*$/, '')
         .trim() ||
       '';
-    if (!title) throw new Error('Hameln: work title was not found.');
+    if (!title)
+      throw new Error(
+        '作品タイトルが見つかりません (Hameln: work title was not found.)',
+      );
 
     let author =
       root
@@ -1260,7 +1278,9 @@ class SyosetuOrgPlugin {
       ];
     }
     if (!chapters.length)
-      throw new Error('Hameln: chapter list was not found.');
+      throw new Error(
+        '話一覧が見つかりません (Hameln: chapter list was not found.)',
+      );
     chapters.sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
 
     if (settingBool(this.ctx, 'syosetuOrgFetchStatus', false)) {
@@ -1332,7 +1352,9 @@ class SyosetuOrgPlugin {
     const ref = parseTargetRef(chapterPath);
     const parent = parseTargetRef(work);
     if (!ref || !parent || parent.id !== ref.id) {
-      throw new Error(`Invalid Hameln chapter path: ${chapterPath}`);
+      throw new Error(
+        `話のパスが不正です (Invalid Hameln chapter path: ${chapterPath})`,
+      );
     }
     if (
       (ref.isR18 || parent.isR18) &&
@@ -1341,8 +1363,9 @@ class SyosetuOrgPlugin {
       return {
         state: ChapterState.Checkpoint,
         contentType: ContentType.Novel,
-        html: '<p>R-18 works are disabled in this source settings.</p>',
-        message: 'Hameln: R-18 works are disabled in this source settings.',
+        html: '<p>このソース設定ではR-18作品が無効になっています (R-18 works are disabled in this source settings.)</p>',
+        message:
+          'このソース設定ではR-18作品が無効になっています (Hameln: R-18 works are disabled in this source settings.)',
         noCache: true,
         noPrefetch: true,
       };
@@ -1384,7 +1407,7 @@ class SyosetuOrgPlugin {
           `<div class="hameln-checkpoint">` +
           `<p><strong>${escapeHtml(message)}</strong></p>` +
           `<p>URL: <code>${escapeHtml(buildOriginUrl(normalizedPath))}</code></p>` +
-          `<button type="button" class="hameln-retry-btn">Thử tải lại / Reload</button>` +
+          `<button type="button" class="hameln-retry-btn">再読み込み (Reload)</button>` +
           `</div>`,
         message,
         noCache: true,
@@ -1398,7 +1421,7 @@ class SyosetuOrgPlugin {
     const honbun = $('#honbun').first();
     if (honbun.length === 0) {
       throw new Error(
-        `Hameln chapter body (#honbun) was not found for ${normalizedPath}`,
+        `本文が見つかりません (Hameln chapter body #honbun was not found for ${normalizedPath})`,
       );
     }
 
@@ -1448,7 +1471,7 @@ class SyosetuOrgPlugin {
     const mainBody = renderBodyFragment($, honbun);
     const main$ = loadCheerio(mainBody.html);
     if (!main$.text().trim() && !main$('img[src]').length)
-      throw new Error('Hameln chapter content was empty');
+      throw new Error('本文が空です (Hameln chapter content was empty)');
     if (mainBody.html) {
       sections.push(`<div class="hameln-honbun">${mainBody.html}</div>`);
     }
@@ -1466,7 +1489,7 @@ class SyosetuOrgPlugin {
     }
 
     if (!sections.length) {
-      throw new Error('Hameln chapter content was empty');
+      throw new Error('本文が空です (Hameln chapter content was empty)');
     }
 
     return {
@@ -1495,7 +1518,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'syosetu.org',
     name: 'Hameln (ハーメルン)',
-    version: '1.1.0',
+    version: '1.1.1',
     baseUrl: BASE_URL,
     assets: {
       icon: 'icon.svg',

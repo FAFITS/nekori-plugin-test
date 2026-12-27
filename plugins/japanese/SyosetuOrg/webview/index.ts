@@ -12,7 +12,7 @@ void (async () => {
       btn.addEventListener('click', async () => {
         const label = btn.textContent;
         btn.disabled = true;
-        btn.textContent = 'Đang tải lại... / Reloading...';
+        btn.textContent = '再読み込み中… (Reloading...)';
         try {
           await reader.refetch();
         } catch (error) {
