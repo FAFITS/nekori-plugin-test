@@ -17,7 +17,7 @@ import {
   type Work,
   WorkStatus,
 } from '@nekori/api/plugin';
-import { set as setCookie } from '@nekori/cookie';
+import { webview } from '@nekori/webview';
 import { type CheerioAPI, load as loadCheerio } from 'cheerio';
 
 const BASE_URL = 'https://syosetu.org';
@@ -93,7 +93,7 @@ const settings = [
   },
   {
     key: 'syosetuOrgCookie',
-    type: InputType.Text,
+    type: InputType.Password,
     label:
       'Cookie tùy chỉnh (tùy chọn: cf_clearance=...; over18=off; autologin=...)',
     defaultValue: '',
@@ -118,10 +118,17 @@ const settings = [
     defaultValue: false,
   },
   {
+    key: 'syosetuOrgInteractiveVerification',
+    type: InputType.Switch,
+    label: 'Open a browser for manual website verification (up to 90 seconds)',
+    defaultValue: false,
+  },
+  {
     key: 'syosetuOrgRequestDelay',
     type: InputType.Picker,
     label: 'Khoảng cách giữa các request (ms)',
     defaultValue: '1000',
+    requiresRestart: true,
     options: [
       { label: 'Không giới hạn (0 ms)', value: '0' },
       { label: '500 ms', value: '500' },
@@ -131,10 +138,6 @@ const settings = [
     ],
   },
 ] satisfies readonly SettingNode[];
-
-let requestQueue: Promise<void> = Promise.resolve();
-let lastRequestTime = 0;
-let ageCookieSynced = false;
 
 function escapeHtml(text: string): string {
   return text
@@ -179,25 +182,6 @@ function normalizeDate(raw: string | undefined): string | null {
   return null;
 }
 
-function dateToReleasedAt(value: string | null): string | undefined {
-  if (!value) return undefined;
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return undefined;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-  if (
-    !Number.isFinite(date.getTime()) ||
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() + 1 !== month ||
-    date.getUTCDate() !== day
-  ) {
-    return undefined;
-  }
-  return date.toISOString();
-}
-
 function normalizeHamelnImageUrl(rawUrl: string): string {
   let normalized = normalizeUrlProtocol(rawUrl);
   if (normalized.startsWith('/')) {
@@ -205,10 +189,18 @@ function normalizeHamelnImageUrl(rawUrl: string): string {
   } else if (/^http:\/\//i.test(normalized)) {
     normalized = normalized.replace(/^http:\/\//i, 'https://');
   }
-  return normalized.replace(
+  normalized = normalized.replace(
     /^https:\/\/(?:h\.)?syosetu\.org\/img\//i,
     'https://img.syosetu.org/img/',
   );
+  try {
+    const url = new URL(normalized, 'https://img.syosetu.org/');
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password
+      ? url.href
+      : '';
+  } catch {
+    return '';
+  }
 }
 
 function cleanChapterLines(rawText: string): string {
@@ -234,28 +226,34 @@ function settingBool(ctx: Context, key: string, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
-function requestDelay(ctx: Context): number {
-  const raw = ctx.settings.syosetuOrgRequestDelay;
-  const ms = Number(raw ?? '1000');
-  return Number.isFinite(ms) && ms >= 0 ? ms : 1000;
-}
-
-async function waitForRequestSlot(ctx: Context): Promise<void> {
-  const scheduled = requestQueue.then(async () => {
-    const wait = requestDelay(ctx);
-    const elapsed = Date.now() - lastRequestTime;
-    if (lastRequestTime > 0 && elapsed < wait) {
-      await sleep(wait - elapsed, ctx.signal);
-    }
-    lastRequestTime = Date.now();
-  });
-  requestQueue = scheduled.catch(() => undefined);
-  await scheduled;
+function requestDelay(value: unknown): number {
+  const ms = Number(value ?? '1000');
+  return Number.isFinite(ms) && ms >= 0
+    ? Math.min(10000, Math.floor(ms))
+    : 1000;
 }
 
 function parseTargetRef(rawPath: string): TargetRef | undefined {
   const normalized = normalizeUrlProtocol(rawPath);
   if (!normalized) return undefined;
+  if (
+    /^[a-z][a-z\d+.-]*:/i.test(normalized) &&
+    !/^https?:\/\//i.test(normalized)
+  )
+    return undefined;
+  if (/^https?:\/\//i.test(normalized) || normalized.startsWith('//')) {
+    try {
+      const url = new URL(normalized);
+      if (
+        !/^(?:h\.|novel\.)?syosetu\.org$/.test(url.hostname) ||
+        url.username ||
+        url.password
+      )
+        return undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   if (/^\d+$/.test(normalized)) {
     return { id: normalized, isR18: false };
@@ -319,7 +317,18 @@ function formatChapterPath(
 
 function buildOriginUrl(pathOrUrl: string): string {
   const normalized = normalizeUrlProtocol(pathOrUrl);
-  if (/^https?:\/\//i.test(normalized)) return normalized;
+  if (/^https?:\/\//i.test(normalized)) {
+    const url = new URL(normalized);
+    if (
+      !/^(?:h\.|novel\.)?syosetu\.org$/.test(url.hostname) ||
+      url.username ||
+      url.password
+    )
+      throw new Error('Hameln: invalid source URL.');
+    return url.href;
+  }
+  if (/^[a-z][a-z\d+.-]*:/i.test(normalized))
+    throw new Error('Hameln: invalid source URL.');
   if (/^\/?r18\//i.test(normalized)) {
     const stripped = normalized.replace(/^\/?r18/i, '');
     return `${R18_BASE_URL}${stripped.startsWith('/') ? stripped : `/${stripped}`}`;
@@ -335,54 +344,39 @@ function applyProxy(ctx: Context, targetUrl: string): string {
   if (!proxy) return targetUrl;
 
   if (/\{url\}|\{encodedUrl\}/i.test(proxy)) {
-    return proxy
+    const expanded = proxy
       .replace(/\{encodedUrl\}/gi, encodeURIComponent(targetUrl))
       .replace(/\{url\}/gi, targetUrl);
+    const url = new URL(expanded);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password)
+      throw new Error('Hameln: invalid proxy URL.');
+    return url.href;
   }
 
   if (/^https?:\/\//i.test(proxy)) {
     return targetUrl.replace(/^https?:\/\/(?:h\.)?syosetu\.org/i, proxy);
   }
 
-  return targetUrl;
+  throw new Error('Hameln: proxy URL must be an HTTP(S) URL.');
 }
 
-async function ensureAgeCookies(
-  ctx: Context,
-  allowR18: boolean,
-): Promise<string> {
+function requestCookies(ctx: Context, allowR18: boolean): string {
   const cookieParts: string[] = [];
-  if (allowR18) {
-    cookieParts.push('over18=off');
-    if (!ageCookieSynced) {
-      const sharedOk = await setCookie(BASE_URL, {
-        name: 'over18',
-        value: 'off',
-        domain: '.syosetu.org',
-        path: '/',
-      }).catch(() => false);
-      for (const origin of [BASE_URL, R18_BASE_URL]) {
-        await setCookie(origin, {
-          name: 'over18',
-          value: 'off',
-          path: '/',
-        }).catch(() => false);
-      }
-      if (sharedOk) {
-        ageCookieSynced = true;
-      }
-    }
-  } else {
-    ageCookieSynced = false;
-  }
-
   const customCookie = settingString(ctx, 'syosetuOrgCookie', '')
     .replace(/^cookie\s*:\s*/i, '')
     .replace(/[\r\n]+\s*/g, ' ')
     .trim();
   if (customCookie) {
-    cookieParts.push(customCookie);
+    cookieParts.push(
+      ...customCookie
+        .split(';')
+        .map(part => part.trim())
+        .filter(part => part && !/^over18\s*=/i.test(part)),
+    );
   }
+  // Request-local override also disables an age cookie saved by older versions.
+  // Never modify the host's persistent cookies when a source setting changes.
+  cookieParts.push(allowR18 ? 'over18=off' : 'over18=on');
   return cookieParts.join('; ');
 }
 
@@ -416,9 +410,11 @@ function detectBlockReason(
   }
 
   if (
-    /<title[^>]*>\s*R18閲覧確認ページ\s*<\/title>|あなたは18歳以上ですか|あなたは成人ですか|この先はR-18作品|18歳未満の方の閲覧/.test(
-      html,
-    )
+    /<title[^>]*>\s*R18閲覧確認ページ\s*<\/title>/.test(html) ||
+    (!/id\s*=\s*["']honbun["']/i.test(html) &&
+      /あなたは18歳以上ですか|あなたは成人ですか|この先はR-18作品|18歳未満の方の閲覧/.test(
+        html,
+      ))
   ) {
     return 'r18_gate';
   }
@@ -437,7 +433,7 @@ function formatBlockMessage(reason: BlockReason, status: number): string {
   if (reason === 'cf_challenge') {
     return (
       'syosetu.org yêu cầu xác minh Cloudflare Managed Challenge (Just a moment...). ' +
-      'Hãy mở trang trong WebView (hoặc Control -> Spawn New Tab trong Playground) để vượt qua xác minh và lưu cookie cf_clearance, rồi thử tải lại.'
+      'Bật “Open a browser for manual website verification” trong cài đặt plugin để xác minh trực tiếp, rồi thử tải lại. Không có cơ chế tự động giải CAPTCHA.'
     );
   }
   return (
@@ -536,29 +532,41 @@ function parseNovelList(html: string): Work[] {
   return novels;
 }
 
-function hasSearchPageContent($: CheerioAPI, pageNo: number): boolean {
-  if (pageNo <= 1) return true;
-
-  const activePageText = $('div.paging strong').first().text().trim();
-  if (/^\d+$/.test(activePageText) && Number(activePageText) !== pageNo) {
-    return false;
+function parseListingPage(html: string, page: number, currentUrl: string) {
+  const $ = loadCheerio(html);
+  const text = $('#main, #maind').text() || $('body').text();
+  if (
+    /該当する(?:作品|小説)はありません|検索結果(?:は|が)?ありません|見つかりませんでした|(?:^|\D)0件/.test(
+      text,
+    )
+  ) {
+    return { items: [], hasNextPage: false };
   }
-
-  const hasPagination =
-    $('div.paging a, a[href*="page="], a[rel="next"], a[rel="prev"]').length >
-    0;
-  if (!hasPagination) return false;
-
-  if (pageNo > 2) {
-    const hasAdjacent =
-      $(`a[href*="page=${pageNo - 1}"]`).length > 0 ||
-      $(`a[href*="page=${pageNo + 1}"]`).length > 0 ||
-      $('a[rel="next"]').length > 0 ||
-      Boolean(activePageText && Number(activePageText) === pageNo);
-    if (!hasAdjacent) return false;
-  }
-
-  return true;
+  const items = parseNovelList(html);
+  if (!items.length)
+    throw new Error(
+      'Hameln: novel listing was not found or its layout changed.',
+    );
+  const active = $('div.paging strong, .pagination [aria-current="page"]')
+    .first()
+    .text()
+    .trim();
+  if (/^\d+$/.test(active) && Number(active) !== page)
+    throw new Error('Hameln returned a different result page.');
+  const current = new URL(currentUrl);
+  const hasNextPage = $(
+    '.paging a[href], .pagination a[href], .pager a[href], a[rel="next"]',
+  )
+    .toArray()
+    .some(element => {
+      const url = new URL($(element).attr('href') || '', current);
+      return (
+        url.origin === current.origin &&
+        url.pathname === current.pathname &&
+        Number(url.searchParams.get('page') || 1) > page
+      );
+    });
+  return { items, hasNextPage };
 }
 
 function extractTextWithBreaks($: CheerioAPI, el: CheerioSelection): string {
@@ -576,9 +584,9 @@ function extractTextWithBreaks($: CheerioAPI, el: CheerioSelection): string {
 }
 
 function parseStatusFromText(text: string): WorkStatus {
+  if (/未完/.test(text)) return WorkStatus.OnHiatus;
   if (/完結/.test(text)) return WorkStatus.Completed;
   if (/連載中/.test(text)) return WorkStatus.Ongoing;
-  if (/未完/.test(text)) return WorkStatus.OnHiatus;
   if (/短編/.test(text)) return WorkStatus.Completed;
   if (/連載/.test(text)) return WorkStatus.Ongoing;
   return WorkStatus.Unknown;
@@ -623,12 +631,11 @@ function pushChapter(
   if (seen.has(path)) return;
   seen.add(path);
 
-  const releasedAt = dateToReleasedAt(releaseTime);
   chapters.push({
     title: name || `第${chapterId}話`,
     path,
     number: Number(chapterId),
-    ...(releasedAt ? { releasedAt } : {}),
+    ...(releaseTime ? { releaseLabel: releaseTime } : {}),
   });
 }
 
@@ -836,7 +843,9 @@ function renderBodyFragment(
 ): { html: string } {
   const clone = container.clone();
   clone
-    .find('script, style, noscript, #maegaki_open, #atogaki_open, .novelnavi')
+    .find(
+      'script, style, noscript, iframe, object, embed, form, input, button, svg, [hidden], #maegaki_open, #atogaki_open, .novelnavi',
+    )
     .remove();
 
   clone.find('a[name="img"][href], a[href*="/img/user/"]').each((_i, el) => {
@@ -845,16 +854,38 @@ function renderBodyFragment(
     if (!rawHref) return;
     const src = normalizeHamelnImageUrl(rawHref);
     const alt = $a.attr('alt')?.trim() || '挿絵';
-    $a.replaceWith(
-      `<p><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" /></p>`,
-    );
+    if (src)
+      $a.replaceWith(
+        `<p><img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" /></p>`,
+      );
+    else $a.replaceWith($a.contents());
   });
 
   clone.find('img[src]').each((_i, el) => {
     const $img = $(el);
     const rawSrc = $img.attr('src')?.trim();
     if (!rawSrc) return;
-    $img.attr('src', normalizeHamelnImageUrl(rawSrc));
+    const src = normalizeHamelnImageUrl(rawSrc);
+    if (src) $img.attr('src', src);
+    else $img.remove();
+  });
+  clone.find('*').each((_, element) => {
+    const node = $(element);
+    const src = node.attr('src');
+    const alt = node.attr('alt');
+    for (const attribute of Object.keys(element.attribs))
+      node.removeAttr(attribute);
+    if (element.tagName === 'img') {
+      if (src) node.attr('src', src);
+      else node.remove();
+      if (alt) node.attr('alt', alt);
+    } else if (
+      !/^(p|br|hr|div|span|strong|b|em|i|u|s|blockquote|h[1-6]|ruby|rt|rp)$/.test(
+        element.tagName,
+      )
+    ) {
+      node.replaceWith(node.contents());
+    }
   });
 
   let html = (clone.html() || '').trim();
@@ -878,7 +909,7 @@ class SyosetuOrgPlugin {
     const targetUrl = buildOriginUrl(pathOrUrl);
     const requestUrl = applyProxy(this.ctx, targetUrl);
     const allowR18 = settingBool(this.ctx, 'syosetuOrgAllowR18', true);
-    const cookieHeader = await ensureAgeCookies(this.ctx, allowR18);
+    const cookieHeader = requestCookies(this.ctx, allowR18);
     const defaultReferer = targetUrl.startsWith(R18_BASE_URL)
       ? `${R18_BASE_URL}/`
       : `${BASE_URL}/`;
@@ -894,7 +925,6 @@ class SyosetuOrgPlugin {
     }
 
     for (let attempt = 0; attempt <= 1; attempt++) {
-      await waitForRequestSlot(this.ctx);
       const response = await this.ctx.fetch(requestUrl, {
         headers,
         signal: this.ctx.signal,
@@ -903,6 +933,35 @@ class SyosetuOrgPlugin {
       const block = detectBlockReason(response.status, html, response.headers);
 
       if (block) {
+        if (
+          block === 'cf_challenge' &&
+          settingBool(this.ctx, 'syosetuOrgInteractiveVerification', false)
+        ) {
+          return webview.run(
+            { signal: this.ctx.signal, timeout: 90000 },
+            async page => {
+              await page.load(targetUrl, { headers });
+              await page.show();
+              await page.waitFor(
+                'return !/Just a moment|Attention Required|しばらくお待ち/i.test(document.title) && !document.querySelector("#challenge-form,#cf-browser-verification") && !!document.querySelector("#main,#maind,#honbun,.section3,section.episode-list");',
+                undefined,
+                { timeout: 85000, interval: 500 },
+              );
+              const snapshot = await page.evaluate<{
+                html: string;
+                url: string;
+              }>(
+                'return {html: document.documentElement.outerHTML, url: location.href};',
+              );
+              return {
+                html: snapshot.html,
+                finalUrl: buildOriginUrl(snapshot.url),
+                status: response.status,
+                block: detectBlockReason(200, snapshot.html),
+              };
+            },
+          );
+        }
         return {
           html,
           finalUrl: response.url || targetUrl,
@@ -930,6 +989,7 @@ class SyosetuOrgPlugin {
           `Hameln request failed (${targetUrl}): HTTP ${response.status}`,
         );
       }
+      if (!html.trim()) throw new Error('Hameln returned empty content.');
 
       return {
         html,
@@ -957,18 +1017,12 @@ class SyosetuOrgPlugin {
   private async fetchSearchResults(
     params: Record<string, string>,
     pageNo: number,
-  ): Promise<Work[]> {
-    const res = await this.fetchPage(
-      `${BASE_URL}/search/?${encodeQuery(params)}`,
-    );
+  ): Promise<{ items: Work[]; hasNextPage: boolean }> {
+    const url = `${BASE_URL}/search/?${encodeQuery(params)}`;
+    const res = await this.fetchPage(url);
     this.assertPageReady(res);
 
-    const $ = loadCheerio(res.html);
-    if (!hasSearchPageContent($, pageNo)) {
-      return [];
-    }
-
-    return parseNovelList(res.html);
+    return parseListingPage(res.html, pageNo, url);
   }
 
   async listing(
@@ -1007,16 +1061,20 @@ class SyosetuOrgPlugin {
       if (pageNo > 1) return { items: [], hasNextPage: false };
       const res = await this.fetchPage(`${BASE_URL}/?mode=rank`);
       this.assertPageReady(res);
-      const items = parseNovelList(res.html);
-      return { items, hasNextPage: false };
+      return {
+        items: parseListingPage(res.html, 1, `${BASE_URL}/?mode=rank`).items,
+        hasNextPage: false,
+      };
     }
 
     if (browse === 'top' && !keyword && !gensaku) {
       if (pageNo > 1) return { items: [], hasNextPage: false };
       const res = await this.fetchPage(`${BASE_URL}/`);
       this.assertPageReady(res);
-      const items = parseNovelList(res.html);
-      return { items, hasNextPage: false };
+      return {
+        items: parseListingPage(res.html, 1, BASE_URL + '/').items,
+        hasNextPage: false,
+      };
     }
 
     const searchSortType = browse === 'latest' ? '0' : '28';
@@ -1026,11 +1084,11 @@ class SyosetuOrgPlugin {
       search_type: '0',
       page: String(pageNo),
     };
-    if (keyword) params.word = keyword;
-    if (gensaku) params.gensaku = gensaku;
+    // The site's own genre/original-work links use the word search expression.
+    if (keyword || gensaku)
+      params.word = [keyword, gensaku].filter(Boolean).join(' ');
 
-    const items = await this.fetchSearchResults(params, pageNo);
-    return { items, hasNextPage: items.length > 0 };
+    return this.fetchSearchResults(params, pageNo);
   }
 
   private async fetchNovelWithR18Fallback(
@@ -1064,6 +1122,11 @@ class SyosetuOrgPlugin {
     if (!ref) {
       throw new Error(`Invalid Hameln novel path: ${novelPath}`);
     }
+    if (ref.isR18 && !settingBool(this.ctx, 'syosetuOrgAllowR18', true)) {
+      throw new Error(
+        'Hameln: R-18 works are disabled in this source settings.',
+      );
+    }
 
     const { res, isR18 } = await this.fetchNovelWithR18Fallback(ref);
     this.assertPageReady(res);
@@ -1094,7 +1157,8 @@ class SyosetuOrgPlugin {
         .text()
         .replace(/\s*-\s*ハーメルン\s*$/, '')
         .trim() ||
-      `Hameln ${ref.id}`;
+      '';
+    if (!title) throw new Error('Hameln: work title was not found.');
 
     let author =
       root
@@ -1195,6 +1259,9 @@ class SyosetuOrgPlugin {
         },
       ];
     }
+    if (!chapters.length)
+      throw new Error('Hameln: chapter list was not found.');
+    chapters.sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
 
     if (settingBool(this.ctx, 'syosetuOrgFetchStatus', false)) {
       try {
@@ -1225,14 +1292,15 @@ class SyosetuOrgPlugin {
             }
           }
         }
-      } catch {
+      } catch (error) {
+        if (this.ctx.signal.aborted) throw error;
         // Optional detail metadata; ignore secondary failures
       }
     }
 
     return {
       layout: ChapterLayout.Flat,
-      path: resolvedPath,
+      path: novelPath,
       title,
       ...(cover ? { cover } : {}),
       ...(author ? { authors: [author] } : {}),
@@ -1243,7 +1311,10 @@ class SyosetuOrgPlugin {
     };
   }
 
-  async chapter(chapterPath: string): Promise<
+  async chapter(
+    work: string,
+    chapterPath: string,
+  ): Promise<
     | {
         state: ChapterState.Checkpoint;
         contentType: ContentType;
@@ -1259,8 +1330,22 @@ class SyosetuOrgPlugin {
       }
   > {
     const ref = parseTargetRef(chapterPath);
-    if (!ref) {
+    const parent = parseTargetRef(work);
+    if (!ref || !parent || parent.id !== ref.id) {
       throw new Error(`Invalid Hameln chapter path: ${chapterPath}`);
+    }
+    if (
+      (ref.isR18 || parent.isR18) &&
+      !settingBool(this.ctx, 'syosetuOrgAllowR18', true)
+    ) {
+      return {
+        state: ChapterState.Checkpoint,
+        contentType: ContentType.Novel,
+        html: '<p>R-18 works are disabled in this source settings.</p>',
+        message: 'Hameln: R-18 works are disabled in this source settings.',
+        noCache: true,
+        noPrefetch: true,
+      };
     }
 
     let isR18 = ref.isR18;
@@ -1361,6 +1446,9 @@ class SyosetuOrgPlugin {
     }
 
     const mainBody = renderBodyFragment($, honbun);
+    const main$ = loadCheerio(mainBody.html);
+    if (!main$.text().trim() && !main$('img[src]').length)
+      throw new Error('Hameln chapter content was empty');
     if (mainBody.html) {
       sections.push(`<div class="hameln-honbun">${mainBody.html}</div>`);
     }
@@ -1388,14 +1476,15 @@ class SyosetuOrgPlugin {
     };
   }
 
-  resolve(path: string, kind: 'work' | 'chapter'): string {
+  resolve(path: string): string {
     const ref = parseTargetRef(path);
     if (ref) {
-      const target =
-        kind === 'chapter' && ref.chapterId
-          ? formatChapterPath(ref.id, ref.chapterId, ref.isR18)
-          : formatNovelPath(ref.id, ref.isR18);
-      return buildOriginUrl(target);
+      const target = ref.chapterId
+        ? formatChapterPath(ref.id, ref.chapterId, ref.isR18)
+        : formatNovelPath(ref.id, ref.isR18);
+      return /^\d+$/.test(path) || /^\/?r18\//.test(path)
+        ? buildOriginUrl(target)
+        : buildOriginUrl(path);
     }
     return buildOriginUrl(path);
   }
@@ -1406,14 +1495,14 @@ export default definePlugin(
     apiVersion: 3,
     id: 'syosetu.org',
     name: 'Hameln (ハーメルン)',
-    version: '1.0.2',
+    version: '1.1.0',
     baseUrl: BASE_URL,
     assets: {
       icon: 'icon.svg',
       customCSS: 'style.css',
       customJS: 'reader.js',
     },
-    hostPermissions: ['https://h.syosetu.org/*'],
+    hostPermissions: ['https://h.syosetu.org/*', 'https://img.syosetu.org/*'],
     defaultContentType: ContentType.Novel,
     contentWarning: ContentWarning.Mixed,
     imageRequestInit: {
@@ -1427,12 +1516,16 @@ export default definePlugin(
     ],
     getFilters: (): readonly FilterNode[] => filters,
     getSettings: (): readonly SettingNode[] => settings,
+    rateLimits({ settings }) {
+      const ms = requestDelay(settings.syosetuOrgRequestDelay);
+      return ms > 0 ? [{ permits: 1, periodMs: ms }] : [];
+    },
     search: ({ ctx, query, page, filters: selected }) =>
       new SyosetuOrgPlugin(ctx).listing(page, selected, query),
     details: ({ ctx, path }) => new SyosetuOrgPlugin(ctx).details(path),
-    chapter: ({ ctx, path }) => new SyosetuOrgPlugin(ctx).chapter(path),
-    resolveUrl: ({ ctx, path, kind }) =>
-      new SyosetuOrgPlugin(ctx).resolve(path, kind),
+    chapter: ({ ctx, work, path }) =>
+      new SyosetuOrgPlugin(ctx).chapter(work, path),
+    resolveUrl: ({ ctx, path }) => new SyosetuOrgPlugin(ctx).resolve(path),
   },
   events => {
     events.handle(

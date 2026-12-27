@@ -9,10 +9,20 @@ void (async () => {
       box.dataset.hamelnBound = '1';
       const btn = box.querySelector<HTMLButtonElement>('.hameln-retry-btn');
       if (!btn) return;
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        const label = btn.textContent;
         btn.disabled = true;
         btn.textContent = 'Đang tải lại... / Reloading...';
-        reader.refetch();
+        try {
+          await reader.refetch();
+        } catch (error) {
+          reader.error(String(error));
+        } finally {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.textContent = label;
+          }
+        }
       });
     });
   };
