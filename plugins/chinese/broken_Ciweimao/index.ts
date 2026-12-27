@@ -503,7 +503,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'ciweimao.com',
     name: 'Ciweimao',
-    version: '1.1.3',
+    version: '1.1.4',
     baseUrl: 'https://www.ciweimao.com',
     assets: { icon: 'icon.svg' },
     imageRequestInit: {
