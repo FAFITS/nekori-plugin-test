@@ -3,7 +3,7 @@
     "apiVersion": 3,
     "id": "qbtr.cc",
     "name": "QBTR · 全本同人小说",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "baseUrl": "https://qbtr.cc",
     "lang": "中文, 汉语, 漢語",
     "defaultContentType": "novel",
