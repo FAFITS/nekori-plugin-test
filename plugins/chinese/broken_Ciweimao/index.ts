@@ -517,8 +517,7 @@ export default definePlugin(
     getSettings: ({ savedSettings }) => [
       {
         key: 'ciweimaoRequestDelayMs',
-        label:
-          'Thời gian chờ giữa các yêu cầu (ms, 0–10000; mặc định 1000; 0 = tắt)',
+        label: 'Delay between requests (ms) [0–10000]',
         type: InputType.Number,
         defaultValue: requestDelayMs(savedSettings.ciweimaoRequestDelayMs),
         min: 0,
