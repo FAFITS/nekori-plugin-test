@@ -35,11 +35,15 @@
     "apiVersion": 3,
     "id": "fanfiction.net",
     "name": "FanFiction.Net",
-    "version": "1.0.11",
+    "version": "1.1.0",
     "baseUrl": "https://www.fanfiction.net",
     "lang": "English",
     "defaultContentType": "novel",
     "contentWarning": 0,
+    "hostPermissions": [
+      "https://www.fanfiction.net/*",
+      "https://m.fanfiction.net/*"
+    ],
     "outputTarget": "js",
     "url": "https://raw.githubusercontent.com/FAFITS/nekori-plugin-test/nekori/v3/.js/plugins/english/FanFiction.js",
     "assets": {
@@ -50,13 +54,14 @@
     "apiVersion": 3,
     "id": "syosetu.org",
     "name": "Hameln (ハーメルン)",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "baseUrl": "https://syosetu.org",
     "lang": "日本語",
     "defaultContentType": "novel",
     "contentWarning": 2,
     "hostPermissions": [
-      "https://h.syosetu.org/*"
+      "https://h.syosetu.org/*",
+      "https://img.syosetu.org/*"
     ],
     "outputTarget": "js",
     "url": "https://raw.githubusercontent.com/FAFITS/nekori-plugin-test/nekori/v3/.js/plugins/japanese/SyosetuOrg.js",
