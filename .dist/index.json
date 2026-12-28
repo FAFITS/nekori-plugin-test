@@ -17,12 +17,12 @@
   {
     "apiVersion": 3,
     "id": "fanfiction.net",
-    "name": "FanFiction.Net",
-    "version": "1.1.0",
+    "name": "FanFiction",
+    "version": "1.2.0",
     "baseUrl": "https://www.fanfiction.net",
     "lang": "English",
     "defaultContentType": "novel",
-    "contentWarning": 0,
+    "contentWarning": 2,
     "hostPermissions": [
       "https://www.fanfiction.net/*",
       "https://m.fanfiction.net/*"
