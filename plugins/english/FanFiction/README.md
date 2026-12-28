@@ -1,6 +1,6 @@
 # FanFiction — Nekori V3
 
-ID `fanfiction.net`, version `1.2.6`. Existing work/chapter identities and filter
+ID `fanfiction.net`, version `1.2.7`. Existing work/chapter identities and filter
 keys are retained; details also accept complete official story URLs.
 
 ## Features
@@ -21,11 +21,14 @@ keys are retained; details also accept complete official story URLs.
   `Anime: Naruto & Bleach`; pair order and punctuation differences are ignored,
   so `Re:Zero & Mushoku Tensei` and `Mushoku Tensei & Re:Zero` return the same
   crossover. Pagination accepts case differences in fandom paths and crossover
-  pager slug changes, while requiring the same source and the same two fandom IDs.
+  pager slug changes, while requiring official FanFiction hosts and the same two
+  fandom IDs. Both `www.fanfiction.net` and `m.fanfiction.net` listing layouts and
+  pagination links are supported.
 - Multiple fandoms are fetched concurrently, deduplicated by story ID, and continue
   while at least one archive has an actual next-page link.
 - Search and archive pagination also work with Android's lightweight URL API;
-  page links retain the selected filters without relying on `URL.searchParams`.
+  page links retain the selected filters without relying on `URL.searchParams`
+  or `URLSearchParams.get`, including archive links starting with `?&`.
 - The website cannot restrict keyword search to an exact crossover pair. Browse
   that pair without keywords instead; the plugin reports unsupported combinations
   rather than silently searching a broader category.

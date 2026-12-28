@@ -198,7 +198,7 @@ async function fetchHtml(ctx: Context, path: string): Promise<string> {
   if (!isSourceUrl(url)) {
     throw new Error('FanFiction: invalid source URL.');
   }
-  // FanFiction redirects Android to m.fanfiction.net, which lacks the desktop selectors.
+  // Prefer the desktop layout; listing parsing also accepts mobile responses.
   const userAgent = getUserAgent()
     .replace(/\([^)]*\bAndroid\b[^)]*\)/i, '(X11; Linux x86_64)')
     .replace(/ Mobile\b/i, '');
@@ -462,9 +462,12 @@ function parseNovels($: CheerioAPI, baseUrl: string): Work[] {
   const novels: Work[] = [];
   const seen = new Set<string>();
 
-  $('.z-list').each((_, el) => {
+  $('.z-list, #content .bs').each((_, el) => {
     const $el = $(el);
-    const $title = $el.find('a.stitle');
+    const desktopTitle = $el.find('a.stitle').first();
+    const $title = desktopTitle.length
+      ? desktopTitle
+      : $el.find('a[href*="/s/"]').first();
     const name = $title.text().trim();
     const href = $title.attr('href');
 
@@ -477,7 +480,7 @@ function parseNovels($: CheerioAPI, baseUrl: string): Work[] {
 
     const cover = extractCoverUrl(
       baseUrl,
-      coverSource($el.find('img').first()),
+      coverSource($el.find('img:not([src*="/static/fcons/"])').first()),
     );
 
     novels.push({
@@ -561,8 +564,10 @@ async function resolveFandomPaths(
 
 function paginationPath(path: string): string {
   // Crossover pagers rewrite the slug with underscores. The two fandom IDs,
-  // not that display slug, identify the archive; keep the source origin intact.
+  // not that display slug, identify the archive. Only official host aliases
+  // are stripped; unrelated origins must not match a local listing.
   return path
+    .replace(/^(?:https?:)?\/\/(?:www\.|m\.)?fanfiction\.net(?=\/|$)/i, '')
     .replace(/\/[^/]+[-_]Crossovers(\/\d+\/\d+\/)$/i, '/crossovers$1')
     .toLowerCase();
 }
@@ -587,29 +592,22 @@ async function fetchWorkPage(
   }
   const current = new URL(path, ctx.baseUrl);
   const parameter = current.pathname === '/search/' ? 'ppage' : 'p';
-  const pageUrl = current.href.split(/[?#]/)[0];
-  const pagePaths = [
-    '',
-    current.pathname,
-    pageUrl,
-    pageUrl.replace(/^https?:/, ''),
-  ].map(paginationPath);
-  const hasNextPage = $('center a[href], .pagination a[href], a[rel="next"]')
+  const pagePath = paginationPath(current.pathname);
+  const pageParameter = new RegExp(`(?:^|&)${parameter}=([^&]*)`);
+  const hasNextPage = $('a[href]')
     .toArray()
     .some(element => {
       try {
-        // Android's lightweight URL may not support URL.searchParams or
-        // browser-style relative resolution. Read the pager's query directly.
+        // Do not rely on URLSearchParams read methods or relative URL
+        // resolution: Android hosts may implement only a subset of those APIs.
         const href = ($(element).attr('href') || '').trim().split('#')[0];
         const queryStart = href.indexOf('?');
-        if (
-          queryStart < 0 ||
-          !pagePaths.includes(paginationPath(href.slice(0, queryStart)))
-        )
-          return false;
-        const nextPage = Number(
-          new URLSearchParams(href.slice(queryStart + 1)).get(parameter),
-        );
+        if (queryStart < 0) return false;
+        const target = href.slice(0, queryStart);
+        if (target && paginationPath(target) !== pagePath) return false;
+        const value = pageParameter.exec(href.slice(queryStart + 1))?.[1];
+        if (value === undefined) return false;
+        const nextPage = Number(decodeURIComponent(value.replace(/\+/g, ' ')));
         return Number.isSafeInteger(nextPage) && nextPage > page;
       } catch {
         return false;
@@ -682,7 +680,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction',
-    version: '1.2.6',
+    version: '1.2.7',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,

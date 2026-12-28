@@ -241,7 +241,7 @@ test('FanFiction: optional filter parameters omit zero values and keep browse/se
   });
 });
 
-for (const [environment, MobileURL] of [
+for (const [environment, MobileURL, MobileParams = URLSearchParams] of [
   [
     'URL.searchParams unavailable',
     class extends URL {
@@ -264,6 +264,27 @@ for (const [environment, MobileURL] of [
       }
     },
   ],
+  [
+    'URLSearchParams read methods unavailable',
+    URL,
+    class extends URLSearchParams {
+      get() {
+        throw new Error('URLSearchParams.get is not implemented');
+      }
+    },
+  ],
+  [
+    'URLSearchParams cannot parse archive queries starting with &',
+    URL,
+    class extends URLSearchParams {
+      constructor(input) {
+        if (typeof input === 'string' && input.startsWith('&')) {
+          throw new Error('Unsupported leading empty query parameter');
+        }
+        super(input);
+      }
+    },
+  ],
 ]) {
   for (const mode of [
     'search',
@@ -273,7 +294,9 @@ for (const [environment, MobileURL] of [
   ]) {
     test(`FanFiction: ${mode} reaches page 2 and stops at the last page with ${environment}`, async () => {
       const originalURL = globalThis.URL;
+      const originalParams = globalThis.URLSearchParams;
       globalThis.URL = MobileURL;
+      globalThis.URLSearchParams = MobileParams;
       try {
         const keyword = mode === 'search' ? 'Harry & magic' : '';
         const parameter = keyword ? 'ppage' : 'p';
@@ -323,7 +346,7 @@ for (const [environment, MobileURL] of [
             params.set(parameter, String(number < 3 ? number + 1 : 2));
             // Match FanFiction's real query-only search and root-relative
             // archive links, not only simplified ?p=2 examples.
-            const href = `${keyword ? '' : pagerRoute}?${params}`;
+            const href = `${keyword ? '' : pagerRoute}?${keyword ? '' : '&'}${params}`;
             return page(
               card(`/s/${100 + number}/1/`, `Page ${number}`),
               `<a href="${href.replace(/&/g, '&amp;')}">${number < 3 ? 'Next »' : '« Prev'}</a>`,
@@ -347,7 +370,55 @@ for (const [environment, MobileURL] of [
         );
       } finally {
         globalThis.URL = originalURL;
+        globalThis.URLSearchParams = originalParams;
       }
+    });
+  }
+}
+
+for (const layout of ['desktop', 'mobile']) {
+  for (const pagerHost of ['www', 'm']) {
+    test(`FanFiction: Mushoku filter loads consecutive ${layout} pages with ${pagerHost} pagination links`, async () => {
+      const path = '/anime/Mushoku-Tensei-Jobless-Reincarnation/';
+      const { plugin, requests } = await fictionFixture(source, {
+        [path]: url => {
+          assert.equal(url.searchParams.get('srt'), '1');
+          assert.equal(url.searchParams.get('r'), '10');
+          const number = Number(url.searchParams.get('p') || 1);
+          const storyPath = `/s/${500 + number}/1/Mushoku-Page-${number}`;
+          const listing =
+            layout === 'desktop'
+              ? card(storyPath, `Mushoku page ${number}`).replace(
+                  '<div class="z-list">',
+                  '<div class="z-list"><a href="/s/9000/8/Another-Story">»</a>',
+                )
+              : `<div class="bs alto brb"><a class="pull-right" href="/r/${500 + number}/"><img src="/static/fcons/balloon.png">2</a><a href="${storyPath}">Mushoku page ${number}</a> <a href="/s/${500 + number}/8/Mushoku-Page-${number}">»</a> by <a href="/u/1/Author">Author</a><div class="gray">English, chapters: 8</div></div>`;
+          const href = `https://${pagerHost}.fanfiction.net${path}?&srt=1&r=10&p=${number < 3 ? number + 1 : 2}`;
+          // Mobile listings use #content > .bs; the pager need not have a
+          // desktop-specific class or a center wrapper.
+          return `<div id="${layout === 'mobile' ? 'content' : 'content_wrapper_inner'}">${listing}<div><a href="${href.replace(/&/g, '&amp;')}">${number < 3 ? 'Next »' : '« Prev'}</a></div></div>`;
+        },
+      });
+      for (const number of [1, 2, 3]) {
+        const result = await plugin.search({
+          query: '',
+          page: number,
+          filters: { fandoms: [`https://${pagerHost}.fanfiction.net${path}`] },
+        });
+        assert.equal(result.items.length, 1);
+        assert.equal(result.items[0].title, `Mushoku page ${number}`);
+        assert.equal(
+          result.items[0].path,
+          `/s/${500 + number}/1/Mushoku-Page-${number}`,
+        );
+        assert.equal(result.hasNextPage, number < 3);
+        assert.ok(!result.items[0].cover?.includes('/static/fcons/'));
+        if (layout === 'mobile') assert.equal(result.items[0].cover, undefined);
+      }
+      assert.deepEqual(
+        requests.map(({ url }) => Number(url.searchParams.get('p') || 1)),
+        [1, 2, 3],
+      );
     });
   }
 }
@@ -355,19 +426,26 @@ for (const [environment, MobileURL] of [
 test('FanFiction: pagination accepts only valid later pages on the same listing', async () => {
   for (const [href, expected] of [
     ['?p=2', true],
+    ['?&srt=1&r=10&p=2', true],
     ['/book/Harry-Potter/?&srt=1&r=10&p=2', true],
     ['https://www.fanfiction.net/book/Harry-Potter/?p=2', true],
     ['//www.fanfiction.net/book/Harry-Potter/?p=2', true],
+    ['https://m.fanfiction.net/book/Harry-Potter/?p=2', true],
+    ['//m.fanfiction.net/book/Harry-Potter/?p=2', true],
     ['?p=2#top', true],
     ['?p=%32', true],
     ['?p=1', false],
+    ['?p=1&p=2', false],
     ['?ppage=2', false],
     ['#?p=2', false],
     ['?p=2.5', false],
     ['?p=Infinity', false],
+    ['?p=%', false],
     ['?p=9007199254740992', false],
     ['/anime/Naruto/?p=2', false],
     ['https://evil.test/book/Harry-Potter/?p=2', false],
+    ['https://www.fanfiction.net.evil.test/book/Harry-Potter/?p=2', false],
+    ['https://user@www.fanfiction.net/book/Harry-Potter/?p=2', false],
     ['//evil.test/book/Harry-Potter/?p=2', false],
     ['javascript:alert(1)?p=2', false],
   ]) {
