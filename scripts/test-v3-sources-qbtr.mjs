@@ -148,6 +148,84 @@ test('QBTR: Latest is absent and cannot fall through to another homepage route',
   assert.equal(requests.length, 0);
 });
 
+test('QBTR: Popular removes only trailing completion labels on every page', async () => {
+  const titles = [
+    ['火影(全本)', '火影'],
+    ['火影 （全本） ', '火影'],
+    ['火影\u00a0(全本)', '火影'],
+    ['火影', '火影'],
+    ['火影(全本)之后', '火影(全本)之后'],
+    ['火影（上卷）', '火影（上卷）'],
+    ['火影(完结)', '火影(完结)'],
+    ['全本小说', '全本小说'],
+    ['(全本)', '(全本)'],
+  ];
+  const cards = titles
+    .map(([title], index) => card(`/tongren/${42 + index}.html`, title))
+    .join('');
+  const { plugin } = await setup({
+    '/hot/': listing(cards, '<a href="/hot/index_2.html">下一页</a>'),
+    '/hot/index_2.html': listing(cards),
+  });
+  for (const page of [1, 2]) {
+    const result = await plugin.homepageAction({ action: popular, page });
+    assert.deepEqual(
+      result.items.map(item => [item.path, item.title]),
+      titles.map(([, title], index) => [`/tongren/${42 + index}.html`, title]),
+    );
+    assert.equal(result.hasNextPage, page === 1);
+  }
+});
+
+test('QBTR: completion label cleanup leaves other listings and user queries unchanged', async () => {
+  const title = '火影(全本)';
+  const { plugin } = await setup({
+    '/tongren/': listing(card(path, title)),
+    '/changgui/': listing(card('/changgui/8.html', title)),
+    '/e/search/index.php': (_url, init) => {
+      assert.equal(
+        init.body,
+        'keyboard=%BB%F0%D3%B0%28%C8%AB%B1%BE%29&show=title&classid=0',
+      );
+      return listing(card(path, title));
+    },
+  });
+  for (const category of ['0', '2', '12']) {
+    const result = await plugin.search({
+      query: '',
+      page: 1,
+      filters: { category },
+    });
+    assert.equal(result.items[0].title, title);
+  }
+  const originals = await plugin.homepageAction({ action: custom, page: 1 });
+  assert.equal(originals.items[0].title, title);
+  const searched = await plugin.search({ query: title, page: 1 });
+  assert.equal(searched.items[0].title, title);
+});
+
+test('QBTR: the Popular title can be reused as the smoke-check search query', async () => {
+  const { plugin } = await setup({
+    '/hot/': listing(
+      card(path, '火影(全本)').replace(
+        '<h3>',
+        '<img data-src="/cover/42.jpg"><h3>',
+      ),
+    ),
+    '/e/search/index.php': (_url, init) => {
+      assert.equal(init.body, 'keyboard=%BB%F0%D3%B0&show=title&classid=0');
+      return listing(card(path, '火影'));
+    },
+  });
+  const popularPage = await plugin.homepageAction({ action: popular, page: 1 });
+  const first = popularPage.items[0];
+  assert.equal(first.title, '火影');
+  assert.equal(first.path, path);
+  assert.equal(first.cover, 'https://qbtr.cc/cover/42.jpg');
+  const searched = await plugin.search({ query: first.title, page: 1 });
+  assert.equal(searched.items[0].path, first.path);
+});
+
 test('QBTR: GB2312 is decoded without TextDecoder GBK support', async () => {
   const prefix = Buffer.from(
     '<meta charset="gb2312"><div class="books"><div class="bk"><a href="/tongren/42.html"><h3>',

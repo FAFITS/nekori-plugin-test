@@ -42,6 +42,9 @@ through the Fan Fiction category filter.
 
 - Popular: `/hot/`; Original Novels: `/changgui/`. Fan fiction is available
   through the category filter, without a duplicate Latest shelf.
+- Popular titles omit the site's trailing `(全本)` / `（全本）` label so they
+  match work details and can be reused as search keywords. Other titles and
+  user-entered search queries are unchanged.
 - Keyword search submits the site's GBK-encoded POST form. Category filters
   apply on the server (`0`: all, `2`: fan fiction, `12`: original novels).
 - Without a keyword, category `12` browses original novels; the other choices
