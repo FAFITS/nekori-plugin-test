@@ -88,9 +88,5 @@ export async function fictionFixture(
   if (Object.keys(settings).length) plugin = await load();
   assert.equal(plugin.metadata.apiVersion, 3);
   assert.equal(plugin.metadata.id, id);
-  assert.deepEqual(
-    (await plugin.homepage()).map(entry => entry.type),
-    [popular.type, latest.type],
-  );
   return { plugin, api, requests, load };
 }

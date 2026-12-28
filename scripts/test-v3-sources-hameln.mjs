@@ -27,6 +27,10 @@ const detail =
 
 test('Hameln: UI labels use Japanese (English) without changing stored keys or values', async () => {
   const { plugin } = await setup({});
+  assert.deepEqual(
+    (await plugin.homepage()).map(entry => entry.type),
+    [popular.type, latest.type],
+  );
   const filterSchema = await plugin.filters();
   const settingSchema = await plugin.settings();
   for (const row of [

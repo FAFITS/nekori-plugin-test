@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { URL, URLSearchParams } from 'node:url';
-import { fictionFixture, latest, popular } from './v3-fiction-fixture.mjs';
+import { fictionFixture, latest } from './v3-fiction-fixture.mjs';
 
 const { AbortController, Response } = globalThis;
 const source = existsSync(
@@ -22,7 +22,7 @@ const profile = (count = 2) =>
   <a href="/u/1/Author">Author, Jr.</a><div class="xcontrast_txt">Summary</div>
   <span class="xgray">Rated: T - English - Sci-Fi/Hurt/Comfort - Chapters: ${count} - Status: Complete</span></div>`;
 
-test('FanFiction: archive defaults to Update Date and Rating All with explicit overrides and Latest forced sort', async () => {
+test('FanFiction: archive search defaults to Update Date and Rating All with explicit overrides', async () => {
   const { plugin, requests } = await fictionFixture(source, {
     '/book/Harry-Potter/': url =>
       page(
@@ -43,35 +43,48 @@ test('FanFiction: archive defaults to Update Date and Rating All with explicit o
     rating: '10',
     searchSort: '',
   });
-  const first = await plugin.homepageAction({ action: popular, page: 1 });
+  const first = await plugin.search({ query: '', page: 1 });
   assert.equal(first.items.length, 1);
   assert.equal(first.hasNextPage, true);
   assert.equal(requests[0].url.searchParams.get('srt'), '1');
   assert.equal(requests[0].url.searchParams.get('r'), '10');
   assert.equal(requests[0].url.searchParams.get('p'), null);
-  await plugin.homepageAction({ action: latest, page: 1 });
+  const last = await plugin.search({ query: '', page: 9 });
+  assert.equal(requests[1].url.searchParams.get('p'), '9');
   assert.equal(requests[1].url.searchParams.get('srt'), '1');
   assert.equal(requests[1].url.searchParams.get('r'), '10');
-  const last = await plugin.homepageAction({ action: popular, page: 9 });
-  assert.equal(requests[2].url.searchParams.get('p'), '9');
-  assert.equal(requests[2].url.searchParams.get('srt'), '1');
-  assert.equal(requests[2].url.searchParams.get('r'), '10');
   assert.equal(last.hasNextPage, false);
   assert.equal(first.items[0].cover, 'https://www.fanfiction.net/image/1/180/');
-  await plugin.homepageAction({
-    action: popular,
+  await plugin.search({
+    query: '',
     page: 1,
     filters: { sort: '4', rating: '103' },
   });
-  assert.equal(requests[3].url.searchParams.get('srt'), '4');
-  assert.equal(requests[3].url.searchParams.get('r'), '103');
-  await plugin.homepageAction({
+  assert.equal(requests[2].url.searchParams.get('srt'), '4');
+  assert.equal(requests[2].url.searchParams.get('r'), '103');
+});
+
+test('FanFiction: homepage exposes only Latest and loads the single-page Just In feed', async () => {
+  const { plugin, requests } = await fictionFixture(source, {
+    '/j/0/0/0/': page(card('/s/99/1/', 'Newest story')),
+  });
+  assert.deepEqual(
+    (await plugin.homepage()).map(entry => entry.type),
+    [latest.type],
+  );
+  const result = await plugin.homepageAction({
     action: latest,
     page: 1,
-    filters: { sort: '4', rating: '103' },
+    filters: { fandoms: ['/anime/Naruto/'], sort: '4', rating: '103' },
   });
-  assert.equal(requests[4].url.searchParams.get('srt'), '1');
-  assert.equal(requests[4].url.searchParams.get('r'), '103');
+  assert.equal(requests[0].url.href, 'https://www.fanfiction.net/j/0/0/0/');
+  assert.equal(result.items[0].path, '/s/99/1/');
+  assert.equal(result.hasNextPage, false);
+  assert.deepEqual(await plugin.homepageAction({ action: latest, page: 2 }), {
+    items: [],
+    hasNextPage: false,
+  });
+  assert.equal(requests.length, 1);
 });
 
 test('FanFiction: keyword/filter search, exact server parameter mappings and cold page access', async () => {
@@ -252,16 +265,33 @@ for (const [environment, MobileURL] of [
     },
   ],
 ]) {
-  for (const mode of ['popular', 'latest', 'search', 'filtered browse']) {
+  for (const mode of [
+    'search',
+    'filtered browse',
+    'crossover browse',
+    'lowercase fandom',
+  ]) {
     test(`FanFiction: ${mode} reaches page 2 and stops at the last page with ${environment}`, async () => {
       const originalURL = globalThis.URL;
       globalThis.URL = MobileURL;
       try {
         const keyword = mode === 'search' ? 'Harry & magic' : '';
         const parameter = keyword ? 'ppage' : 'p';
-        const route = keyword ? '/search/' : '/book/Harry-Potter/';
+        const route = keyword
+          ? '/search/'
+          : mode === 'crossover browse'
+            ? '/Naruto-and-Bleach-Crossovers/1402/1758/'
+            : mode === 'lowercase fandom'
+              ? '/anime/naruto/'
+              : '/book/Harry-Potter/';
+        const pagerRoute =
+          mode === 'crossover browse'
+            ? '/Naruto_and_Bleach_Crossovers/1402/1758/'
+            : mode === 'lowercase fandom'
+              ? '/anime/Naruto/'
+              : route;
         const selected = {
-          fandoms: keyword ? [] : ['/book/Harry-Potter/'],
+          fandoms: keyword ? [] : [route],
           rating: '103',
           language: '37',
           genre: '14',
@@ -284,7 +314,7 @@ for (const [environment, MobileURL] of [
             );
             assert.equal(
               url.searchParams.get(keyword ? 'sort' : 'srt'),
-              keyword ? 'dateupdate' : mode === 'latest' ? '1' : '4',
+              keyword ? 'dateupdate' : '4',
             );
             if (keyword)
               assert.equal(url.searchParams.get('keywords'), keyword);
@@ -293,7 +323,7 @@ for (const [environment, MobileURL] of [
             params.set(parameter, String(number < 3 ? number + 1 : 2));
             // Match FanFiction's real query-only search and root-relative
             // archive links, not only simplified ?p=2 examples.
-            const href = `${keyword ? '' : route}?${params}`;
+            const href = `${keyword ? '' : pagerRoute}?${params}`;
             return page(
               card(`/s/${100 + number}/1/`, `Page ${number}`),
               `<a href="${href.replace(/&/g, '&amp;')}">${number < 3 ? 'Next »' : '« Prev'}</a>`,
@@ -301,17 +331,11 @@ for (const [environment, MobileURL] of [
           },
         });
         for (const number of [1, 2, 3]) {
-          const result = ['popular', 'latest'].includes(mode)
-            ? await plugin.homepageAction({
-                action: mode === 'latest' ? latest : popular,
-                page: number,
-                filters: selected,
-              })
-            : await plugin.search({
-                query: keyword,
-                page: number,
-                filters: selected,
-              });
+          const result = await plugin.search({
+            query: keyword,
+            page: number,
+            filters: selected,
+          });
           assert.equal(result.items[0].path, `/s/${100 + number}/1/`);
           assert.equal(result.hasNextPage, number < 3, `page ${number}`);
         }
@@ -353,9 +377,99 @@ test('FanFiction: pagination accepts only valid later pages on the same listing'
         `<a href="${href.replace(/&/g, '&amp;')}">Next »</a>`,
       ),
     });
-    const result = await plugin.homepageAction({ action: popular, page: 1 });
+    const result = await plugin.search({ query: '', page: 1 });
     assert.equal(result.hasNextPage, expected, href);
   }
+});
+
+test('FanFiction: crossover pager aliases must keep both fandom IDs and the same source', async () => {
+  const pair = '/Naruto-and-Bleach-Crossovers/1402/1758/';
+  for (const [href, expected] of [
+    ['/Naruto_and_Bleach_Crossovers/1402/1758/?p=2', true],
+    ['/Canonical_Name_Crossovers/1402/1758/?p=2', true],
+    [
+      'https://www.fanfiction.net/Naruto_and_Bleach_Crossovers/1402/1758/?p=2',
+      true,
+    ],
+    ['//www.fanfiction.net/Naruto_and_Bleach_Crossovers/1402/1758/?p=2', true],
+    ['/Naruto_and_Bleach_Crossovers/1402/9999/?p=2', false],
+    ['/Naruto_and_Bleach_Crossovers/1758/1402/?p=2', false],
+    ['https://evil.test/Naruto_and_Bleach_Crossovers/1402/1758/?p=2', false],
+    ['/Naruto_and_Bleach_Crossovers/1402/1758/?ppage=2', false],
+  ]) {
+    const { plugin } = await fictionFixture(source, {
+      [pair]: page(card(), `<a href="${href}">Next »</a>`),
+    });
+    const result = await plugin.search({
+      query: '',
+      page: 1,
+      filters: { fandoms: [pair] },
+    });
+    assert.equal(result.hasNextPage, expected, href);
+  }
+});
+
+test('FanFiction: selecting a crossover suggestion loads distinct pages through its canonical pager', async () => {
+  const pair = '/Naruto-and-Bleach-Crossovers/1402/1758/';
+  const { plugin, requests } = await fictionFixture(source, {
+    '/crossovers/anime/':
+      '<a href="/crossovers/Naruto/1402/">Naruto</a><a href="/crossovers/Bleach/1758/">Bleach</a>',
+    '/crossovers/Naruto/1402/': `<a href="${pair}">Bleach</a>`,
+    '/crossovers/Bleach/1758/': `<a href="${pair}">Naruto</a>`,
+    [pair]: url => {
+      const number = Number(url.searchParams.get('p') || 1);
+      assert.equal(url.searchParams.get('r'), '103');
+      return page(
+        card(`/s/${200 + number}/1/`),
+        `<a href="/Naruto_and_Bleach_Crossovers/1402/1758/?r=103&amp;p=${number === 1 ? 2 : 1}">Page</a>`,
+      );
+    },
+  });
+  const suggestions = await plugin.filterSuggestions({
+    kind: 'filter',
+    filterKey: 'fandoms',
+    query: 'Anime: Naruto & Bleach',
+  });
+  assert.equal(suggestions.suggestions[0].value, pair);
+  const filters = {
+    fandoms: [suggestions.suggestions[0].value],
+    rating: '103',
+  };
+  const first = await plugin.search({ query: '', page: 1, filters });
+  const second = await plugin.search({ query: '', page: 2, filters });
+  assert.equal(first.hasNextPage, true);
+  assert.equal(second.hasNextPage, false);
+  assert.equal(first.items[0].path, '/s/201/1/');
+  assert.equal(second.items[0].path, '/s/202/1/');
+  assert.equal(requests.length, 5);
+});
+
+test('FanFiction: multi-fandom browsing continues when a crossover has a canonical next-page link', async () => {
+  const pair = '/Naruto-and-Bleach-Crossovers/1402/1758/';
+  const { plugin } = await fictionFixture(source, {
+    '/book/Harry-Potter/': url =>
+      page(card(`/s/${300 + Number(url.searchParams.get('p') || 1)}/1/`)),
+    [pair]: url => {
+      const number = Number(url.searchParams.get('p') || 1);
+      return page(
+        card(`/s/${400 + number}/1/`),
+        `<a href="/Naruto_and_Bleach_Crossovers/1402/1758/?p=${number === 1 ? 2 : 1}">Page</a>`,
+      );
+    },
+  });
+  const filters = { fandoms: ['/book/Harry-Potter/', pair] };
+  const first = await plugin.search({ query: '', page: 1, filters });
+  const second = await plugin.search({ query: '', page: 2, filters });
+  assert.equal(first.hasNextPage, true);
+  assert.equal(second.hasNextPage, false);
+  assert.deepEqual(
+    first.items.map(item => item.path),
+    ['/s/301/1/', '/s/401/1/'],
+  );
+  assert.deepEqual(
+    second.items.map(item => item.path),
+    ['/s/302/1/', '/s/402/1/'],
+  );
 });
 
 test('FanFiction: category paths normalize case and singular autocomplete prefixes use one index', async () => {
@@ -614,7 +728,7 @@ test('FanFiction: covers and chapter images retain their distinct lazy-source pr
     [work]: profile(1).replace('</div>', `${image}</div>`),
     [chapter]: `<div id="storytext">${image}<img data-src="/image/10/180/" src="/placeholder.png"><img src="/image/11/180/"></div>`,
   });
-  const listing = await plugin.homepageAction({ action: popular, page: 1 });
+  const listing = await plugin.search({ query: '', page: 1 });
   assert.equal(
     listing.items[0].cover,
     'https://www.fanfiction.net/image/7/180/',
@@ -669,7 +783,7 @@ test('FanFiction: legitimate no-results differs from changed markup and removed 
     hasNextPage: false,
   });
   await assert.rejects(
-    plugin.homepageAction({ action: popular, page: 1 }),
+    plugin.search({ query: '', page: 1 }),
     /listing was not found/,
   );
   await assert.rejects(plugin.details({ path: work }), /removed/);
@@ -888,7 +1002,7 @@ test('FanFiction: shared source URL validation rejects unsafe URLs and accepts o
     assert.equal((await plugin.resolveUrl({ path, kind: 'work' })).url, path);
   }
   assert.equal(requests.length, 0);
-  const result = await plugin.homepageAction({ action: popular, page: 1 });
+  const result = await plugin.search({ query: '', page: 1 });
   assert.deepEqual(
     result.items.map(item => item.path),
     ['https://m.fanfiction.net/s/42/1/'],

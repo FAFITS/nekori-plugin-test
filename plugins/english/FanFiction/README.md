@@ -1,11 +1,13 @@
 # FanFiction — Nekori V3
 
-ID `fanfiction.net`, version `1.2.5`. Existing work/chapter identities and filter
+ID `fanfiction.net`, version `1.2.6`. Existing work/chapter identities and filter
 keys are retained; details also accept complete official story URLs.
 
 ## Features
 
-- Archive sort defaults to Update Date, and Latest always uses Update Date.
+- The homepage has only Latest, using the unfiltered, single-page Just In feed at
+  `https://www.fanfiction.net/j/0/0/0/`. There is no Popular shelf.
+- Archive search sort defaults to Update Date.
   Rating defaults to All, including M-rated works; choose `Rated K -> T` to
   exclude them. Keyword search sort defaults to Relevance, with Update Date and
   Publish Date selectable. The default archive is Harry Potter; choose other
@@ -18,7 +20,8 @@ keys are retained; details also accept complete official story URLs.
   such as `Anime: Naruto` or `Book: Harry Potter`. For pairs, use
   `Anime: Naruto & Bleach`; pair order and punctuation differences are ignored,
   so `Re:Zero & Mushoku Tensei` and `Mushoku Tensei & Re:Zero` return the same
-  crossover. Category paths are normalized case-insensitively.
+  crossover. Pagination accepts case differences in fandom paths and crossover
+  pager slug changes, while requiring the same source and the same two fandom IDs.
 - Multiple fandoms are fetched concurrently, deduplicated by story ID, and continue
   while at least one archive has an actual next-page link.
 - Search and archive pagination also work with Android's lightweight URL API;

@@ -501,14 +501,8 @@ function setParamIfSet(
 function applyBrowseParams(
   params: URLSearchParams,
   selected: Values | undefined,
-  showLatest: boolean,
 ): void {
-  params.set(
-    'srt',
-    showLatest
-      ? DEFAULT_ARCHIVE_SORT
-      : filterText(selected, 'sort') || DEFAULT_ARCHIVE_SORT,
-  );
+  params.set('srt', filterText(selected, 'sort') || DEFAULT_ARCHIVE_SORT);
   setParamIfSet(params, 't', filterText(selected, 'timeRange'));
   params.set('r', filterText(selected, 'rating') || DEFAULT_RATING);
   setParamIfSet(params, 'lan', filterText(selected, 'language'));
@@ -565,6 +559,14 @@ async function resolveFandomPaths(
   return [...new Set(paths)];
 }
 
+function paginationPath(path: string): string {
+  // Crossover pagers rewrite the slug with underscores. The two fandom IDs,
+  // not that display slug, identify the archive; keep the source origin intact.
+  return path
+    .replace(/\/[^/]+[-_]Crossovers(\/\d+\/\d+\/)$/i, '/crossovers$1')
+    .toLowerCase();
+}
+
 async function fetchWorkPage(
   ctx: Context,
   path: string,
@@ -591,7 +593,7 @@ async function fetchWorkPage(
     current.pathname,
     pageUrl,
     pageUrl.replace(/^https?:/, ''),
-  ];
+  ].map(paginationPath);
   const hasNextPage = $('center a[href], .pagination a[href], a[rel="next"]')
     .toArray()
     .some(element => {
@@ -600,7 +602,10 @@ async function fetchWorkPage(
         // browser-style relative resolution. Read the pager's query directly.
         const href = ($(element).attr('href') || '').trim().split('#')[0];
         const queryStart = href.indexOf('?');
-        if (queryStart < 0 || !pagePaths.includes(href.slice(0, queryStart)))
+        if (
+          queryStart < 0 ||
+          !pagePaths.includes(paginationPath(href.slice(0, queryStart)))
+        )
           return false;
         const nextPage = Number(
           new URLSearchParams(href.slice(queryStart + 1)).get(parameter),
@@ -636,17 +641,12 @@ async function fetchWorks(
   return { items: [...works.values()], hasNextPage };
 }
 
-async function browse(
-  ctx: Context,
-  page: number,
-  selected: Values,
-  latest: boolean,
-) {
+async function browse(ctx: Context, page: number, selected: Values) {
   const fandoms = await resolveFandomPaths(ctx, selected);
   if (!fandoms.length) fandoms.push('/book/Harry-Potter/');
 
   const params = new URLSearchParams();
-  applyBrowseParams(params, selected, latest);
+  applyBrowseParams(params, selected);
   if (page > 1) params.set('p', String(page));
 
   const query = params.toString();
@@ -682,7 +682,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction',
-    version: '1.2.5',
+    version: '1.2.6',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,
@@ -693,10 +693,7 @@ export default definePlugin(
     ],
     imageRequestInit: { headers: { Referer: BASE_URL + '/' } },
     rateLimits: [{ permits: 3, periodMs: 1000, intervalMs: 100 }],
-    renderHomepage: () => [
-      { type: HomepageType.Popular },
-      { type: HomepageType.Latest },
-    ],
+    renderHomepage: () => [{ type: HomepageType.Latest }],
     getFilters: (): readonly FilterNode[] => filters,
     getSettings: () => [],
 
@@ -704,7 +701,7 @@ export default definePlugin(
       const keyword = query.trim();
       // FanFiction requires keywords on /search/, so filter-only requests use browse.
       if (!keyword) {
-        return browse(ctx, page, selected, false);
+        return browse(ctx, page, selected);
       }
 
       const fandoms = await resolveFandomPaths(ctx, selected);
@@ -911,10 +908,10 @@ export default definePlugin(
     resolveUrl: ({ ctx, path }) => storyRef(ctx, path).url.href,
   },
   events => {
-    events.handle(
-      NekoriEvents.HomepageAction,
-      ({ ctx, page, filters: selected, action }) =>
-        browse(ctx, page, selected, action.type === HomepageType.Latest),
+    events.handle(NekoriEvents.HomepageAction, ({ ctx, page }) =>
+      page > 1
+        ? { items: [], hasNextPage: false }
+        : fetchWorkPage(ctx, '/j/0/0/0/', 1),
     );
     events.handle(
       NekoriEvents.InputAutocomplete,
