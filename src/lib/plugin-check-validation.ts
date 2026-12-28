@@ -1,7 +1,5 @@
 import type { ChapterResult } from '@nekori/api/plugin';
 
-import { isPluginError, PluginError } from './pluginError';
-
 export type CheckStatus =
   | 'passed'
   | 'failed'
@@ -48,15 +46,15 @@ export function validateChapter(input: unknown): string {
   return value;
 }
 
-const BLOCKED_PLUGIN_ERROR_CODES = new Set<string>([
-  PluginError.Captcha,
-  PluginError.Cloudflare,
-  PluginError.RateLimited,
-  PluginError.AuthRequired,
-]);
+const BLOCKED_HTTP_STATUSES = new Set([401, 403, 429, 503]);
 
 export function classifyError(error: unknown): CheckStatus {
-  if (isPluginError(error) && BLOCKED_PLUGIN_ERROR_CODES.has(error.code)) {
+  if (
+    error instanceof Error &&
+    'status' in error &&
+    typeof error.status === 'number' &&
+    BLOCKED_HTTP_STATUSES.has(error.status)
+  ) {
     return 'blocked';
   }
   const message = error instanceof Error ? error.message : String(error);

@@ -60,7 +60,8 @@ local development only. Do not weaken the release pin checks.
    validates definitions and dispatchers, rejects duplicate IDs and non-JS
    targets, replaces `.js/plugins` and writes the local dev index.
 3. `npm run build:assets` (`build:webviews`) reads existing bundles. Declare
-   `assets.icon`, optional `customCSS` and `customJS`. Bare names expand under
+   optional `assets.icon`, `customCSS` and `customJS`, independently. Omit `assets`
+   when there are no files. Bare names expand under
    `public/static/src/<id>/`. Valid relative subpaths stay relative to
    `public/static/`. Icons come from the source root by basename; copy CSS from
    `webview/style.css`, bundle `webview/index.ts` or `.js` as an ES2020 IIFE.
@@ -70,7 +71,7 @@ local development only. Do not weaken the release pin checks.
    `.dist/index.json` and `.dist/index.min.json` are full arrays with absolute
    download URLs. See [device test](docs/quickstart.md#test-on-android) for a
    local feed; avoid exposing the checkout with `serve:dev`.
-5. `dev`, `build:dev`, `check:plugins` and `test:checks` set `NEKORI_DEV_SUBSET=1`
+5. `dev`, `build:dev` and `check:plugins` set `NEKORI_DEV_SUBSET=1`
    to tolerate pending migrations. Do not set this, `NEKORI_LOCAL_API` or
    `USER_CONTENT_BASE` for release. Local publish scripts only stage artifacts.
    [CI](.github/workflows/publish-plugins.yml) publishes verified indexes,
@@ -85,17 +86,14 @@ For build or source work:
 npm run lint
 npm run format:check
 npm run type-check
-node --test scripts/test-v3-release.mjs
-npm run build:full
-npm run test:build
-node --test scripts/test-v3-sources*.mjs
+npm run test:release
 npm run test:checks
 ```
 
 The type-check scopes are `type-check:app`, `type-check:plugins`,
 `type-check:webviews` and `type-check:electron`. Run `npm run lint:electron`
 for Electron changes. `test:checks` includes host, filters, error, chapter,
-local HTTP, M3U runner and preview regressions. `npm run test:webview` checks
+local HTTP, isolated V3 checker and preview regressions. `npm run test:webview` checks
 the source WebView separately. Exercise changed sources with `npm run dev` or
 [the checker](README.md#debug-a-plugin). `check:sites` performs live probes;
 it cannot verify source behavior. Keep diagnostics free of private data.

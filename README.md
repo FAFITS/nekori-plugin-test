@@ -13,8 +13,32 @@ and checker load the compiled plugins through [NekoriAPI](https://github.com/Yun
 
 Use a V3-capable host. The V3 release target is `nekori/v3/.dist/index.min.json`
 on the raw repository host. The older `nekori/v1.0.0` feed is frozen.
-Neither the package version nor the legacy class declarations
-select a V3 runtime. This build does not generate V1/V2 or vanilla LNReader plugins.
+This build does not generate V1/V2 or vanilla LNReader plugins.
+
+## This test checkout
+
+Shared tooling is synced from `Yuneko-dev/Nekori-plugins` commit
+`6d87f7e4`; NekoriAPI is pinned to `844732a38b3c96e1d5f4e7040590cffe3a782aed`.
+The API checkout matches the supplied `NekoriAPI-main` snapshot.
+
+This fork keeps its reduced source set and local source edits. In particular,
+`broken_QBTR` and other disabled backups stay disabled; synchronization does not
+restore the full upstream catalogue or overwrite FanFiction/SyosetuOrg.
+The publish workflow retains the `FAFITS/nekori-plugin-test` repository guard.
+AO3's request/error handling uses the new public `readSourceText` helper instead
+of removed SDK compatibility exports; existing work/chapter paths are retained.
+
+`npm run test:release` runs the shared unit/release guards, strict build, asset
+checks and fixtures for the three active local sources. It omits Template and the
+full-catalogue source suites, whose sources are not included here. To run only
+the local active-source fixtures after building:
+
+```bash
+node --test scripts/test-v3-sources-ao3.mjs scripts/test-v3-sources-fanfiction.mjs scripts/test-v3-sources-hameln.mjs
+```
+
+`npm run test:webview` still exercises the Electron backend; it explicitly skips
+only the additional Template examples when the Template source is absent.
 
 ## Install URL
 
@@ -35,12 +59,17 @@ npm run build
 `setup` fetches the NekoriAPI and NekoriReader GitHub commits pinned under
 `nekoriRevisions` in [package.json](package.json) into the ignored `.nekori/`
 directory. It builds the API with Corepack's pnpm, packs the reader, runs
-`npm ci`, links the SDK and verifies both dependencies. Rerun setup after a
-pin or lockfile change. A bare `npm ci` removes the SDK link. For a headless
+`npm ci`, links the SDK and verifies both dependencies. Rerun setup after changing other
+npm dependencies. A bare `npm ci` removes the SDK link. For a headless
 build, use `npm run setup:ci` instead of `npm run setup`, as in
 [CI](.github/actions/setup-v3/action.yml); this skips Electron's postinstall.
 
-Run `npm run dev` on a graphical desktop to open Electron.
+Run `npm run dev` on a graphical desktop to open Electron. Local dev and build
+commands automatically switch clean checkouts to the commits in this checkout's
+`package.json`. They reuse local Git objects, fetch missing commits and rebuild
+stale dependencies. Reinstalling the reader can run `npm ci`. A push to an
+upstream branch alone never changes these pins. Save tracked and untracked
+edits in `.nekori/` before switching revisions.
 
 For the offline exercises, first [enable Template](docs/quickstart.md#try-the-built-in-source),
 then select **Nekori V3 · Mẫu thực hành** (`template.id`). Search for `trời`
@@ -48,7 +77,7 @@ and open **Bầu trời tháng tư**, chapter 1. Restart the dev
 command after changing a plugin or asset. The Vite renderer needs Electron;
 there is no standalone browser playground.
 
-`npm run check:pins` checks Git revisions and tracked edits, the API link and
+`npm run check:pins` is read-only. It checks Git revisions, edits, the API link and
 SDK fingerprint, the reader tarball's lockfile integrity and installed files.
 For local SDK development, edit `.nekori/api`, run `npm run setup:api`, then
 `npm run dev:local-api` to skip only the API Git check. Save edits outside
@@ -60,10 +89,7 @@ this ignored directory before returning to the pinned sources and rerunning setu
 npm run lint
 npm run format:check
 npm run type-check
-node --test scripts/test-v3-release.mjs
-npm run build:full
-npm run test:build
-node --test scripts/test-v3-sources*.mjs
+npm run test:release
 ```
 
 `type-check` runs app, plugin, webview and Electron TypeScript separately
@@ -74,14 +100,14 @@ For local integration checks with Electron installed, run `npm run test:checks`
 
 | Command (`npm run …`) | Result |
 | --- | --- |
-| `build:prepare` | Check pins, build the reader client, clean/regenerate multisrc, then build plugins and assets. |
+| `build:prepare` | Sync local pins or verify CI pins, build the reader client, clean/regenerate multisrc, then build plugins and assets. |
 | `build:plugins` | Bundle active sources to `.js/plugins/<language>/<folder>.js` and write `.js/entries.json` for Electron. |
 | `build:assets` or `build:webviews` | Read existing bundles; copy icons/CSS and bundle reader JS into `public/static/`. |
 | `build:manifest` | Read existing bundles; write `.dist/index.json` and `.dist/index.min.json`. |
 | `build:full` | Run `build:prepare` then `build:manifest`. |
 | `test:build` | Check discovery, catalogue, dev index, asset paths and output files against the build. |
 
-`build:dev`, `dev`, `check:plugins` and `test:checks` select `NEKORI_DEV_SUBSET=1`.
+`build:dev`, `dev` and `check:plugins` select `NEKORI_DEV_SUBSET=1`.
 This permits skipping entries missing the external V3 SDK import. It does not
 adapt legacy code. Run the strict build with development overrides unset before
 release. A passing dev check alone does not establish catalogue completeness.
@@ -130,6 +156,12 @@ default and records redirects without editing plugin metadata. `accessible` and
 `--concurrency N`, `--timeout MS` and `--output FILE` after `--` to narrow a run.
 Both checkers support `--dns-mode secure|automatic|off`, `--doh HTTPS_URL` and
 `--no-ech`; the last disables Chromium HTTPS/SVCB discovery, not DoH.
+
+On pull requests, CI reuses the strict build and runs the Electron checker for
+active plugins with changed TypeScript or JavaScript files. The job summary
+shows `PASS`, `FAIL` or `INCONCLUSIVE`. Blocks, timeouts and network errors
+alone are inconclusive. Empty results, method failures and incomplete runs fail
+the check. The local checker still reports all of these as needing attention.
 
 ## Releases
 

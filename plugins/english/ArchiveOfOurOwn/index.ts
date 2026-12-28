@@ -1,20 +1,17 @@
 import {
-  assertNoChallenge,
   type Chapter,
   ChapterLayout,
   ChapterState,
-  checkResponse,
   ContentType,
   ContentWarning,
   type Context,
-  createPluginError,
   definePlugin,
   type Details,
   type FilterNode,
   HomepageType,
   NekoriEvents,
   type Option,
-  PluginError,
+  readSourceText,
   type Values,
   type Work,
   WorkStatus,
@@ -121,18 +118,30 @@ class ArchiveOfOurOwn {
     headers?: Record<string, string>,
   ): Promise<string> {
     const url = `${this.ctx.baseUrl}${path}`;
-    const response = checkResponse(
-      await this.ctx.fetch(url, {
-        headers: { ...DEFAULT_HEADERS, ...headers },
-        signal: this.ctx.signal,
-      }),
-    );
-    const body = await response.text();
-    assertNoChallenge(body, url, response.url);
+    const response = await this.ctx.fetch(url, {
+      headers: { ...DEFAULT_HEADERS, ...headers },
+      signal: this.ctx.signal,
+    });
+    const body = await readSourceText(response, url);
+    if (
+      response.url &&
+      new URL(response.url).hostname.replace(/^www\./, '') !==
+        new URL(url).hostname.replace(/^www\./, '')
+    ) {
+      throw Object.assign(
+        new Error('AO3: challenge redirect to another site.'),
+        {
+          status: 403,
+        },
+      );
+    }
     if (
       /\/users\/login(?:[/?#]|$)|\/user_sessions\/new/.test(response.url || '')
     ) {
-      throw createPluginError(PluginError.AuthRequired);
+      throw Object.assign(
+        new Error('AO3: login required. Please log in via WebView.'),
+        { status: 401 },
+      );
     }
     return body;
   }
@@ -145,11 +154,14 @@ class ArchiveOfOurOwn {
         $('#main .notice, #main .error').text(),
       )
     ) {
-      throw createPluginError(PluginError.AuthRequired);
+      throw Object.assign(
+        new Error('AO3: login required. Please log in via WebView.'),
+        { status: 401 },
+      );
     }
     const error = $('#main .error').first().text().trim();
     if (error) {
-      throw createPluginError(PluginError.InvalidResponse, { message: error });
+      throw new Error(error);
     }
     return $;
   }
@@ -199,13 +211,12 @@ class ArchiveOfOurOwn {
     try {
       data = JSON.parse(body);
     } catch {
-      throw createPluginError(PluginError.InvalidResponse, {
-        message:
-          'AO3 returned an invalid autocomplete response. Try opening the site in WebView.',
-      });
+      throw new Error(
+        'AO3 returned an invalid autocomplete response. Try opening the site in WebView.',
+      );
     }
     if (!Array.isArray(data)) {
-      throw createPluginError(PluginError.InvalidResponse);
+      throw new Error('Invalid response from source.');
     }
     const result: Option[] = [];
     const seen = new Set<string>();
@@ -243,10 +254,9 @@ class ArchiveOfOurOwn {
       !$('ol.work.index, form[action="/works/search"]').length &&
       !/No results found\./i.test($('#main').text())
     ) {
-      throw createPluginError(PluginError.InvalidResponse, {
-        message:
-          'AO3 work results not found. The site may be blocked or its layout may have changed.',
-      });
+      throw new Error(
+        'AO3 work results not found. The site may be blocked or its layout may have changed.',
+      );
     }
     return novels;
   }
@@ -334,10 +344,9 @@ class ArchiveOfOurOwn {
     const preface = $('#workskin > .preface').first();
     const name = preface.find('h2.title').text().trim();
     if (!name) {
-      throw createPluginError(PluginError.NovelNotFound, {
-        message:
-          'AO3 work not found. It may be restricted, unrevealed, or unavailable.',
-      });
+      throw new Error(
+        'AO3 work not found. It may be restricted, unrevealed, or unavailable.',
+      );
     }
     const byline = preface.find('.byline').first();
     const authors = byline
@@ -400,14 +409,14 @@ class ArchiveOfOurOwn {
         });
       });
       if (Number(counts?.[1]) > chapters.length && Number(counts?.[1]) > 1)
-        throw createPluginError(PluginError.EmptyContent);
+        throw new Error('No readable content was found.');
     }
     if (!chapters.length) {
       if (
         !$('#chapters > .userstuff, #chapters .userstuff[role="article"]')
           .length
       )
-        throw createPluginError(PluginError.EmptyContent);
+        throw new Error('No readable content was found.');
       chapters.push({ title: name, path: storedPath, number: 1 });
     }
     const published = $('dd.published').first().text().trim();
@@ -449,7 +458,7 @@ class ArchiveOfOurOwn {
     const content = $(
       '#chapters .userstuff[role="article"], #chapters > .userstuff',
     ).first();
-    if (!content.length) throw createPluginError(PluginError.EmptyContent);
+    if (!content.length) throw new Error('No readable content was found.');
     content.find('script, style, iframe, form, .landmark').remove();
     // Keep author formatting and images, but resolve relative resources for the reader.
     content.find('[href], [src]').each((_, element) => {
@@ -471,7 +480,7 @@ class ArchiveOfOurOwn {
       !html ||
       (!content.text().trim() && !content.find('img, audio, video').length)
     )
-      throw createPluginError(PluginError.EmptyContent);
+      throw new Error('No readable content was found.');
     return {
       state: ChapterState.Ready,
       contentType: ContentType.Novel,
@@ -491,7 +500,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'archiveofourown',
     name: 'Archive Of Our Own',
-    version: '2.0.5',
+    version: '2.0.6',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,

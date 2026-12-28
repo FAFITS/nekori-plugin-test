@@ -37,6 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: Nekori-plugins
+          fetch-depth: 2
           persist-credentials: false
       - uses: ./Nekori-plugins/.github/actions/setup-v3
       - name: Check formatting, lint and types before publishing from master
@@ -45,7 +46,7 @@ jobs:
           npm run format:check
           npm run lint
           npm run type-check
-      - name: Test V3 guards and Template, build and verify all sources
+      - name: Test V3 guards, build and verify test sources
         run: npm run test:release
       - name: Stage only verified V3 bundles and referenced assets
         id: stage
@@ -56,6 +57,10 @@ jobs:
           path: ${{ steps.stage.outputs.directory }}
           include-hidden-files: true
           if-no-files-found: error
+      - name: Live check changed plugins
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 20
+        run: xvfb-run -a node scripts/plugin-live-check.js
 
   publish:
     needs: build

@@ -13,8 +13,7 @@
 | Host | **`@nekori/api`** provides `init`, runtime handles and catalogue normalization. [Electron](../src/lib/v3-host.ts) supplies networking, storage, cookies, WebView and modules. Android uses its own React Native/Hermes host. Host setup, RPC and `@nekori/api/react-native` bindings do not belong in plugin code. |
 | Reader document | [NekoriReader](https://github.com/Yuneko-dev/NekoriReader) owns `window.nekori`, DOM and playback. `webview/index.ts` runs here, separate from the source. |
 
-This repository builds authored V3 JS only. `src/types/plugin.ts`,
-`@nekori/plugin` base classes and `@nekori/pluginMetadata` describe older code.
+This repository builds authored V3 JS only. Migrate older class-based plugins to the SDK.
 Replace `site` with `baseUrl`, move asset names under `assets`, and return
 `title` and `path` rather than `name` and a navigable URL. Replace
 `popularNovels`, `searchNovels`, `parseNovel`, `parsePage` and `parseChapter`
@@ -25,13 +24,14 @@ in a separate WebView with native controls.
 
 ## Source layout and identity
 
-Create `plugins/<language>/<folder>/index.ts` with an icon alongside it. Use an
-existing language folder or an SDK-supported language. The SDK resolves `lang`
-from metadata and the folder. Prefix the source folder with `broken_` to disable
+Create `plugins/<language>/<folder>/index.ts`. If supplying an icon, put it
+alongside the entry. Use an existing language folder or an SDK-supported language.
+The SDK resolves `lang` from metadata and the folder.
+Prefix the source folder with `broken_` to disable
 it. `plugins/multisrc` holds generators; change the generator for generated sources.
 
 - Use `apiVersion: 3`, a unique stable `id`, `name`, a numeric dotted `version`
-  such as `1.0.0`, `baseUrl`, `hostPermissions` and `assets.icon`. Bump `version`
+  such as `1.0.0`, `baseUrl` and `hostPermissions`. Bump `version`
   for published changes including assets. Preserve the name, language and exact
   work/chapter paths so existing libraries can find the same content. Android's
   source identity depends on the lowercased name and language. An update needs
@@ -128,10 +128,14 @@ and the [Template example](../plugins/vietnamese/broken_Template/index.ts).
 Pass `ctx.signal` to `ctx.fetch` and `delay`; check `response.ok` before parsing.
 Use `ctx.baseUrl` for the resolved site. [Hako](../plugins/vietnamese/LNHako/index.ts)
 shows domain selection and query encoding. The [lint rules](../eslint/rules.js)
-include legacy names; the [Electron module map](../src/lib/v3-host.ts) determines
-what actually runs there. It supplies `cheerio`, `dayjs`, `htmlparser2`'s `Parser`,
-`urlencode`, `node-html-markdown`, selected `@libs` helpers, `@nekori/utils`,
-`@nekori/cookie` and deprecated `@nekori/aes`. Verify support in the target host.
+allow the V3 SDK and host modules. The [Electron module map](../src/lib/v3-host.ts)
+supplies `cheerio`, `dayjs`, `htmlparser2`'s `Parser`, `urlencode`,
+`node-html-markdown`, `@nekori/utils` and `@nekori/cookie`; the API provides
+`@nekori/webview`. Legacy `@libs/*`, `@nekori/aes`, `@nekori/pluginMetadata`
+and `@nekori/plugin` are unavailable to V3 sources. Unknown modules warn and return
+`undefined`. Verify support in the target host. Throw ordinary `Error` objects;
+set a numeric `status` for HTTP failures. The checker treats 401, 403, 429 and 503
+as blocked requests and also recognizes challenge/login messages.
 
 Declare extra origins such as `https://media.example.invalid/*` in `hostPermissions`
 for hosts enforcing cookie and explicit chapter-origin access. Electron sets
@@ -197,6 +201,10 @@ device codec support or offline downloads. Android does not download DASH,
 DRM-protected or iframe chapters.
 
 ## Assets and catalogue
+
+`assets` and each of its fields are optional. Omit `assets` when there are no
+files. CSS and JavaScript can each be supplied without an icon. A declared icon
+still requires its source file.
 
 | `assets` key | Source | Published row under `assets` |
 | --- | --- | --- |

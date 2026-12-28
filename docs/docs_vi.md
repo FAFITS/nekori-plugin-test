@@ -10,8 +10,11 @@
 Dùng Node.js 24, Git, Corepack và npm. Chỉ cần clone kho plugin và chạy
 `npm run setup` ở thư mục gốc. Lệnh này tự tải NekoriAPI và NekoriReader từ
 GitHub theo hai commit `nekoriRevisions` trong [package.json](../package.json),
-build trong `.nekori/` rồi cài và kiểm tra các gói. Chạy lại khi đổi commit
-phụ thuộc hoặc lockfile. Dùng `npm run build` để tạo danh mục V3. Nếu chỉ
+build trong `.nekori/` rồi cài và kiểm tra các gói. Khi chạy `npm run dev`
+hoặc `npm run build`, Git dùng lại commit có sẵn hoặc tải đúng SHA còn thiếu
+và build lại gói bị lệch. Nếu cần cài lại Reader, công cụ có thể chạy `npm ci`.
+Hãy lưu các thay đổi trong `.nekori/` trước khi chuyển commit. `npm run check:pins`
+chỉ kiểm tra. Dùng `npm run build` để tạo danh mục V3. Nếu chỉ
 cần build như CI, thay `npm run setup` bằng `npm run setup:ci` để bỏ qua bước
 tải Electron.
 
@@ -42,8 +45,7 @@ tiếp TypeScript. Không có chế độ thử riêng trên trình duyệt.
 | Host | **`@nekori/api`** cung cấp `init`, các thao tác với nguồn và chuẩn hoá danh mục. [Host Electron](../src/lib/v3-host.ts) cung cấp mạng, cookie, lưu trữ, WebView và thư viện. Nekori trên Android dùng host React Native/Hermes riêng. Mã plugin không tự khởi tạo runtime hay gọi RPC, `@nekori/api/react-native` hoặc các hàm liên kết với thiết bị. |
 | Tài liệu reader | [NekoriReader](https://github.com/Yuneko-dev/NekoriReader) quản lý `window.nekori`, DOM và trình phát. `webview/index.ts` chạy ở đây và không nhận `ctx` của plugin. |
 
-Kho này chỉ build **JavaScript V3**. `src/types/plugin.ts`, lớp cơ sở trong
-`@nekori/plugin` và `@nekori/pluginMetadata` thuộc API cũ. Khi chuyển sang V3,
+Kho này chỉ build **JavaScript V3**. Khi chuyển plugin dạng lớp cũ sang SDK V3,
 đổi `site` thành `baseUrl`, đưa tên tệp vào `assets`, dùng `title` và `path`
 cho tác phẩm/chương. Thay `popularNovels`, `searchNovels`, `parseNovel`,
 `parsePage`, `parseChapter` theo bảng dưới. Android có thể đọc nguồn LNReader/V1/V2
@@ -57,7 +59,7 @@ chạy mã nguồn trong Hermes không có giao diện; WebView riêng hiển th
   Thêm `broken_` trước tên thư mục plugin để tắt. Với nguồn sinh tự động, sửa
   bộ sinh trong `plugins/multisrc`.
 - Khai báo `apiVersion: 3`, `id` duy nhất, `name`, `version` dạng `1.0.0`,
-  `baseUrl`, `hostPermissions` và `assets.icon`. Tăng phiên bản khi thay đổi mã
+  `baseUrl` và `hostPermissions`. Tăng phiên bản khi thay đổi mã
   hoặc tài nguyên đã phát hành. Giữ nguyên ID, tên, ngôn ngữ và từng ký tự của
   `path` để tránh mất liên kết với dữ liệu đã lưu. Android xác định nguồn theo
   tên viết thường và ngôn ngữ, nhận cập nhật khi phần số của phiên bản tăng.
@@ -151,11 +153,14 @@ và [ví dụ trong Template](../plugins/vietnamese/broken_Template/index.ts).
 
 Truyền `ctx.signal` cho `ctx.fetch` và `delay`. Kiểm tra `response.ok` trước khi
 đọc kết quả. Dùng `ctx.baseUrl` đã chọn như trong [Hako](../plugins/vietnamese/LNHako/index.ts).
-[Danh sách import của ESLint](../eslint/rules.js) có cả tên cũ. Kiểm tra
-[các module Electron thực sự cung cấp](../src/lib/v3-host.ts): `cheerio`, `dayjs`,
-`Parser` của `htmlparser2`, `urlencode`, `node-html-markdown`, một số hàm `@libs`,
-`@nekori/utils`, `@nekori/cookie` và `@nekori/aes` đã lỗi thời. Đối chiếu với
-host đích trước khi phụ thuộc vào thư viện.
+[Danh sách import của ESLint](../eslint/rules.js) cho phép SDK V3 và module host.
+[Các module Electron cung cấp](../src/lib/v3-host.ts): `cheerio`, `dayjs`,
+`Parser` của `htmlparser2`, `urlencode`, `node-html-markdown`, `@nekori/utils`
+và `@nekori/cookie`; API cung cấp `@nekori/webview`. V3 không cung cấp
+`@libs/*`, `@nekori/aes`, `@nekori/pluginMetadata` hay `@nekori/plugin`.
+Module không xác định sẽ cảnh báo và trả về `undefined`. Đối chiếu với host đích.
+Ném `Error` thông thường và gán `status` dạng số cho lỗi HTTP. Trình kiểm tra
+xem 401, 403, 429 và 503 là bị chặn, đồng thời nhận diện thông báo thử thách/đăng nhập.
 
 Khai báo địa chỉ bổ sung như `https://media.example.invalid/*` trong
 `hostPermissions` cho host có kiểm tra cookie và `origin` của chương. Electron
@@ -215,6 +220,10 @@ không bảo đảm thiết bị hỗ trợ codec hoặc cho phép tải về. A
 chương dùng DASH, DRM hoặc iframe.
 
 ## Tài nguyên, build và cài trên Android
+
+`assets` và từng trường bên trong đều không bắt buộc. Bỏ `assets` nếu không có
+tệp. CSS và JavaScript có thể khai báo riêng mà không cần icon. Nếu khai báo icon,
+vẫn phải cung cấp tệp nguồn tương ứng.
 
 | Khoá trong `assets` | Tệp nguồn | Khoá trong `assets` của danh mục |
 | --- | --- | --- |

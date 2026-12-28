@@ -5,7 +5,7 @@
   "main": "index.js",
   "type": "module",
   "nekoriRevisions": {
-    "api": "b1ce83e28c2e0f9d58a93ba720a7af2637cb6779",
+    "api": "844732a38b3c96e1d5f4e7040590cffe3a782aed",
     "reader": "fbd87dabf5afc4a26d05fef36f15b52d54cd3a98"
   },
   "scripts": {
@@ -29,7 +29,7 @@
     "build:full": "npm run build:prepare && npm run build:manifest",
     "build": "npm run build:full",
     "test:template": "node scripts/test-v3-template.mjs",
-    "test:release": "node --test scripts/test-v3-release.mjs && npm run build:full && npm run test:build",
+    "test:release": "node --test scripts/*.test.js scripts/test-v3-release.mjs && npm run build:full && npm run test:build && node --test scripts/test-v3-sources-ao3.mjs scripts/test-v3-sources-fanfiction.mjs scripts/test-v3-sources-hameln.mjs",
     "publish:plugins": "npm run test:release && node scripts/stage-v3-release.js",
     "publish:plugins:windows": "powershell ./scripts/publish-plugins.ps1",
     "serve:dev": "npm run build:prepare && npm run build:manifest:dev && serve",
@@ -47,12 +47,11 @@
     "prepare": "husky",
     "build:assets": "node scripts/build-webviews.js",
     "check:pins": "node scripts/check-nekori-pins.js",
-    "build:prepare": "npm run check:pins && npm run build:reader && npm run clean:multisrc && npm run build:multisrc && npm run build:plugins && npm run build:assets",
+    "build:prepare": "npm run check:pins -- --sync && npm run build:reader && npm run clean:multisrc && npm run build:multisrc && npm run build:plugins && npm run build:assets",
     "test:build": "node scripts/check-plugin-assets.js",
     "check:plugins": "node scripts/v3-dev.js check:plugins:v3",
     "check:plugins:v3": "npm run build:prepare && node scripts/check-plugins.js",
-    "test:checks": "node scripts/v3-dev.js test:checks:v3",
-    "test:checks:v3": "node scripts/check-v3-host.js && node scripts/check-filters.js && node scripts/check-plugin-error.js && node scripts/check-chapter-content.js && node scripts/check-site-probe.js && node scripts/check-plugin-runner.js && npm run test:preview",
+    "test:checks": "node scripts/check-v3-host.js && node scripts/check-filters.js && node --test scripts/*.test.js && node scripts/check-site-probe.js && node scripts/check-plugin-runner.js && npm run test:preview",
     "build:reader": "node scripts/build-reader-client.js",
     "test:preview": "node scripts/check-preview.js"
   },
@@ -113,7 +112,6 @@
     "image-size": "^1.1.1",
     "lint-staged": "^15.2.2",
     "prettier": "^3.2.5",
-    "protobufjs": "^7.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-redux": "^9.1.2",
@@ -138,7 +136,6 @@
     "@swc/core@1.11.22": true,
     "@tailwindcss/oxide@4.1.14": true,
     "esbuild@0.28.2": true,
-    "esbuild@0.25.12": true,
-    "protobufjs@7.6.6": true
+    "esbuild@0.25.12": true
   }
 }

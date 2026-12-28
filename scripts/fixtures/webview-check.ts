@@ -16,11 +16,13 @@ app.on('window-all-closed', () => {
 });
 const pages = new Map<string, ElectronPluginWebView>();
 const listeners = new Map<string, (code: string, message: string) => void>();
+// Exercise the backend's optional origin guard without the legacy source adapter.
+let navigationOrigin: string | undefined;
 const backend: WebViewBackend = {
   async open(id, options) {
     const page = new ElectronPluginWebView(
       session.defaultSession,
-      options,
+      { ...options, navigationOrigin },
       (code, message) => {
         listeners.get(id)?.(code, message);
         page.close();
@@ -84,13 +86,7 @@ const server = createServer((request, response) => {
     );
     return;
   }
-  const status =
-    request.url === '/error'
-      ? 403
-      : request.url === '/selector-error'
-        ? 500
-        : 200;
-  response.writeHead(status, {
+  response.writeHead(200, {
     'Content-Type': 'text/html',
     'Content-Security-Policy': "script-src 'unsafe-inline'; object-src 'none'",
   });
@@ -99,7 +95,7 @@ const server = createServer((request, response) => {
   );
 });
 
-async function loadTemplateCode(): Promise<string> {
+async function loadTemplateCode(): Promise<string | undefined> {
   const active = 'plugins/vietnamese/Template/index.ts';
   const built = '.js/plugins/vietnamese/Template.js';
   if (existsSync(active) && existsSync(built))
@@ -107,6 +103,12 @@ async function loadTemplateCode(): Promise<string> {
   const entry = existsSync(active)
     ? active
     : 'plugins/vietnamese/broken_Template/index.ts';
+  if (!existsSync(entry)) {
+    console.log(
+      'SKIP: Template examples are not included in this test checkout.',
+    );
+    return undefined;
+  }
   return (
     await build({
       entryPoints: [entry],
@@ -131,7 +133,7 @@ async function check() {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as { port: number }).port;
   const site = 'http://127.0.0.1:' + port;
-  const runtime = init({ webview: backend });
+  const runtime = init({ v3Only: true, webview: backend });
   const operation = `
     const {webview}=require('@nekori/webview');
     const {definePlugin,NekoriEvents}=require('@nekori/api/plugin');
@@ -142,6 +144,10 @@ async function check() {
         const value=await webview.run({signal:ctx.signal,timeout:10000},async page=>{
           await page.addInitScript('window.order=[1];');
           await page.addInitScript('window.order.push(2);');
+          if(path.startsWith('restricted-')) {
+            await page.load(path==='restricted-load'?${JSON.stringify(otherSite)}+'/escaped':ctx.baseUrl+'/'+path.slice('restricted-'.length));
+            return page.waitFor('return false;',null,{timeout:5000});
+          }
           if(path==='cross-redirect') {
             await page.load(ctx.baseUrl+'/cross-redirect');
             return page.evaluate('return {origin:location.origin,order:window.order};');
@@ -213,71 +219,52 @@ async function check() {
   await assert.rejects(pending);
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(pages.size, 0);
-  await runtime.remove('fixture');
-  const legacy = await runtime.load(
-    'legacy',
-    `
-    const {fetchViaWebview}=require('@libs/fetch');
-    module.exports.default={
-      id:'legacy',name:'Legacy',version:'1',site:${JSON.stringify(site)},
-      async parseChapter(path){
-        const target=path==='/cross-load'?${JSON.stringify(otherSite)}+'/escaped':this.site+path;
-        const result=await fetchViaWebview(target,{
-          waitForSelector:path==='/error'?undefined:'#result',settleMs:0,timeoutMs:5000
-        });
-        return JSON.stringify(result);
-      }
-    };`,
+  navigationOrigin = site;
+  await assert.rejects(
+    chapter('restricted-load'),
+    /WEBVIEW_NAVIGATION_BLOCKED/,
   );
-  const legacyChapter = async (path: string) => {
-    console.log('Checking fetchViaWebview', path);
-    return JSON.parse((await legacy.chapter({ path, work: '/book' })).html!);
-  };
-  const result = await legacyChapter('/redirect');
-  assert.equal(result.ok, true);
-  assert.equal(result.url, site + '/dynamic');
-  assert.match(result.html, /ready/);
-  assert.equal(result.title, 'Network page');
-  const selectorError = await legacyChapter('/selector-error');
-  assert.equal(selectorError.ok, true);
-  assert.match(selectorError.html, /id="result">ready/);
-  await assert.rejects(legacyChapter('/error'), /HTTP 403/);
-  await assert.rejects(legacyChapter('/cross-load'), /cross-origin/);
-  for (const path of ['/cross-redirect', '/cross-navigation'])
-    await assert.rejects(legacyChapter(path), {
-      code: 'WEBVIEW_NAVIGATION_BLOCKED',
-    });
+  for (const path of [
+    'restricted-cross-redirect',
+    'restricted-cross-navigation',
+  ])
+    await assert.rejects(chapter(path), { code: 'WEBVIEW_NAVIGATION_BLOCKED' });
   assert.equal(
     crossOriginRequests,
     1,
-    'Hidden requests must stay on the source origin',
+    'Origin-restricted pages must not request another origin',
   );
-  await runtime.remove('legacy');
-  const template = await runtime.load(
-    'template.id',
-    await loadTemplateCode(),
-    'template.id',
-    true,
-    { language: 'Tiếng Việt' },
-  );
-  const domDemo = await template.chapter({
-    path: '/library/webview/1',
-    work: '/library/webview',
-  });
-  assert.match(domDemo.html!, /siteSawEarly/);
-  assert.match(domDemo.html!, /true/);
-  const wasmDemo = await template.chapter({
-    path: '/library/webview/2',
-    work: '/library/webview',
-  });
-  assert.match(wasmDemo.html!, /42/);
-  assert.equal(wasmDemo.noCache, true);
-  assert.equal(wasmDemo.noPrefetch, true);
-  await runtime.remove('template.id');
+  navigationOrigin = undefined;
+  await runtime.remove('fixture');
+  const templateCode = await loadTemplateCode();
+  if (templateCode !== undefined) {
+    const template = await runtime.load(
+      'template.id',
+      templateCode,
+      'template.id',
+      true,
+      { language: 'Tiếng Việt' },
+    );
+    const domDemo = await template.chapter({
+      path: '/library/webview/1',
+      work: '/library/webview',
+    });
+    assert.match(domDemo.html!, /siteSawEarly/);
+    assert.match(domDemo.html!, /true/);
+    const wasmDemo = await template.chapter({
+      path: '/library/webview/2',
+      work: '/library/webview',
+    });
+    assert.match(wasmDemo.html!, /42/);
+    assert.equal(wasmDemo.noCache, true);
+    assert.equal(wasmDemo.noPrefetch, true);
+    await runtime.remove('template.id');
+  }
   assert.equal(pages.size, 0);
   assert.equal(listeners.size, 0);
   console.log(
-    'PASS: eight WebView APIs, hidden navigation isolation, init order/frame isolation, async JSON, real origin, network/redirect/CSP, WASM, show/hide, errors, navigation, cancellation and LNReader adapter',
+    'PASS: eight WebView APIs, hidden navigation isolation, init order/frame isolation, async JSON, real origin, network/redirect/CSP, WASM, show/hide, errors, navigation and cancellation' +
+      (templateCode === undefined ? '' : ' and Template V3 examples'),
   );
 }
 

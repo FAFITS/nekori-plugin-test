@@ -53,13 +53,6 @@ module.exports.default = definePlugin({
   id:'fixture', apiVersion:3, version:'1.0.0', name:'Fixture', assets:{icon:'icon.png'},
   baseUrl:'https://example.org', hostPermissions:[],
   resolveBaseUrl: async ({settings}) => settings.address,
-  rateLimits: ({baseUrl, settings}) => {
-    if (baseUrl !== settings.address) throw new Error('Unexpected rate limit origin');
-    return [{ permits: 1, match: url => {
-      if (url.pathname === '/reject') throw new Error('Rule rejected request');
-      return url.pathname === '/x' ? 1 : 0;
-    }}];
-  },
   getSettings: () => [
     {type:'text',key:'address',label:'Base',defaultValue:'https://b.example.org'},
     {type:'text',key:'session',label:'Session',defaultValue:'',persistence:'session'},
@@ -68,7 +61,6 @@ module.exports.default = definePlugin({
   renderHomepage: () => [{type:'popular'}],
   async search({ctx,query}) {
     if (query === 'fetch') await ctx.fetch('https://elsewhere.test/x');
-    else if (query === 'reject') await ctx.fetch('https://elsewhere.test/reject');
     else if (query === 'write') await cookies.setFromResponse(ctx.baseUrl, 'test=a; Domain=bad.test; Path=/');
     else if (query === 'allowed') await cookies.set(ctx.baseUrl, {name:'test',value:'a',path:'/'});
     else await cookies.get(query);
@@ -88,11 +80,8 @@ assert.equal(first.assets.icon, entry.assets.icon);
 const search = query => first.search({ query, page: 1 });
 // Android and the developer host currently keep host-permission controls off.
 await search('https://bad.test/');
-assert.equal(
-  (await first.chapter({ path: 'https://bad.test', work: 'work' })).origin,
-  'https://bad.test',
-);
 const chapter = await first.chapter({ path: 'https://bad.test', work: 'work' });
+assert.equal(chapter.origin, 'https://bad.test');
 assert.equal(chapter.html, '');
 assert.equal(chapter.injectDocumentStartJavaScript, 'window.fixture = true;');
 // Invalid cookie scope still fails independently of hostPermissions.
@@ -102,7 +91,6 @@ await search('https://example.org/');
 await search('https://b.example.org/');
 await search('allowed');
 await search('fetch');
-await assert.rejects(search('reject'), /Rule rejected request/);
 assert.deepEqual(
   requests.map(([name]) => name),
   ['cookie:get', 'cookie:get', 'cookie:get', 'cookie:set', 'fetch:request'],

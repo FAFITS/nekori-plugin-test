@@ -18,9 +18,7 @@ export default defineConfig({
     alias: {
       '@': path.resolve(dirname, './src'),
       '@plugins': path.resolve(dirname, './plugins'),
-      '@libs': path.resolve(dirname, './src/libs'),
       '@nekori/utils': path.resolve(dirname, './src/nekori/utils.ts'),
-      '@nekori/aes': path.resolve(dirname, './src/nekori/aes.ts'),
     },
   },
 });
