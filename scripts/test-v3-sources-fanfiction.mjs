@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { URL } from 'node:url';
+import { URL, URLSearchParams } from 'node:url';
 import { fictionFixture, latest, popular } from './v3-fiction-fixture.mjs';
 
 const { AbortController, Response } = globalThis;
@@ -226,6 +226,136 @@ test('FanFiction: optional filter parameters omit zero values and keep browse/se
     type: 'story',
     censorid: '10',
   });
+});
+
+for (const [environment, MobileURL] of [
+  [
+    'URL.searchParams unavailable',
+    class extends URL {
+      get searchParams() {
+        throw new Error('URL.searchParams is not implemented');
+      }
+    },
+  ],
+  [
+    'React Native relative URL resolution',
+    class extends URL {
+      constructor(input, base) {
+        // React Native's lightweight URL can concatenate relative input onto
+        // the entire base, including its existing path and query string.
+        if (base && !/^[a-z][a-z\d+.-]*:/i.test(input)) {
+          input = `${String(base).replace(/\/$/, '')}${input.startsWith('/') ? '' : '/'}${input}`;
+          base = undefined;
+        }
+        super(input, base);
+      }
+    },
+  ],
+]) {
+  for (const mode of ['popular', 'latest', 'search', 'filtered browse']) {
+    test(`FanFiction: ${mode} reaches page 2 and stops at the last page with ${environment}`, async () => {
+      const originalURL = globalThis.URL;
+      globalThis.URL = MobileURL;
+      try {
+        const keyword = mode === 'search' ? 'Harry & magic' : '';
+        const parameter = keyword ? 'ppage' : 'p';
+        const route = keyword ? '/search/' : '/book/Harry-Potter/';
+        const selected = {
+          fandoms: keyword ? [] : ['/book/Harry-Potter/'],
+          rating: '103',
+          language: '37',
+          genre: '14',
+          sort: '4',
+          searchSort: 'dateupdate',
+        };
+        const { plugin, requests } = await fictionFixture(source, {
+          [route]: url => {
+            assert.equal(
+              url.searchParams.get(keyword ? 'censorid' : 'r'),
+              '103',
+            );
+            assert.equal(
+              url.searchParams.get(keyword ? 'languageid' : 'lan'),
+              '37',
+            );
+            assert.equal(
+              url.searchParams.get(keyword ? 'genreid1' : 'g1'),
+              '14',
+            );
+            assert.equal(
+              url.searchParams.get(keyword ? 'sort' : 'srt'),
+              keyword ? 'dateupdate' : mode === 'latest' ? '1' : '4',
+            );
+            if (keyword)
+              assert.equal(url.searchParams.get('keywords'), keyword);
+            const number = Number(url.searchParams.get(parameter) || 1);
+            const params = new URLSearchParams(url.searchParams);
+            params.set(parameter, String(number < 3 ? number + 1 : 2));
+            // Match FanFiction's real query-only search and root-relative
+            // archive links, not only simplified ?p=2 examples.
+            const href = `${keyword ? '' : route}?${params}`;
+            return page(
+              card(`/s/${100 + number}/1/`, `Page ${number}`),
+              `<a href="${href.replace(/&/g, '&amp;')}">${number < 3 ? 'Next »' : '« Prev'}</a>`,
+            );
+          },
+        });
+        for (const number of [1, 2, 3]) {
+          const result = ['popular', 'latest'].includes(mode)
+            ? await plugin.homepageAction({
+                action: mode === 'latest' ? latest : popular,
+                page: number,
+                filters: selected,
+              })
+            : await plugin.search({
+                query: keyword,
+                page: number,
+                filters: selected,
+              });
+          assert.equal(result.items[0].path, `/s/${100 + number}/1/`);
+          assert.equal(result.hasNextPage, number < 3, `page ${number}`);
+        }
+        assert.deepEqual(
+          requests.map(({ url }) =>
+            Number(url.searchParams.get(parameter) || 1),
+          ),
+          [1, 2, 3],
+        );
+      } finally {
+        globalThis.URL = originalURL;
+      }
+    });
+  }
+}
+
+test('FanFiction: pagination accepts only valid later pages on the same listing', async () => {
+  for (const [href, expected] of [
+    ['?p=2', true],
+    ['/book/Harry-Potter/?&srt=1&r=10&p=2', true],
+    ['https://www.fanfiction.net/book/Harry-Potter/?p=2', true],
+    ['//www.fanfiction.net/book/Harry-Potter/?p=2', true],
+    ['?p=2#top', true],
+    ['?p=%32', true],
+    ['?p=1', false],
+    ['?ppage=2', false],
+    ['#?p=2', false],
+    ['?p=2.5', false],
+    ['?p=Infinity', false],
+    ['?p=9007199254740992', false],
+    ['/anime/Naruto/?p=2', false],
+    ['https://evil.test/book/Harry-Potter/?p=2', false],
+    ['//evil.test/book/Harry-Potter/?p=2', false],
+    ['javascript:alert(1)?p=2', false],
+  ]) {
+    const { plugin } = await fictionFixture(source, {
+      '/book/Harry-Potter/': page(
+        card(),
+        `<a href="${href.replace(/&/g, '&amp;')}">Next »</a>`,
+      ),
+    });
+    const result = await plugin.homepageAction({ action: popular, page: 1 });
+    assert.equal(result.hasNextPage, expected, href);
+  }
 });
 
 test('FanFiction: category paths normalize case and singular autocomplete prefixes use one index', async () => {

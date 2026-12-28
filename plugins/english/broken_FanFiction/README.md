@@ -1,6 +1,6 @@
 # FanFiction — Nekori V3
 
-ID `fanfiction.net`, version `1.2.4`. Existing work/chapter identities and filter
+ID `fanfiction.net`, version `1.2.5`. Existing work/chapter identities and filter
 keys are retained; details also accept complete official story URLs.
 
 ## Features
@@ -21,6 +21,8 @@ keys are retained; details also accept complete official story URLs.
   crossover. Category paths are normalized case-insensitively.
 - Multiple fandoms are fetched concurrently, deduplicated by story ID, and continue
   while at least one archive has an actual next-page link.
+- Search and archive pagination also work with Android's lightweight URL API;
+  page links retain the selected filters without relying on `URL.searchParams`.
 - The website cannot restrict keyword search to an exact crossover pair. Browse
   that pair without keywords instead; the plugin reports unsupported combinations
   rather than silently searching a broader category.
