@@ -17,8 +17,8 @@
   {
     "apiVersion": 3,
     "id": "fanfiction.net",
-    "name": "FanFiction.Net",
-    "version": "1.2.1",
+    "name": "FanFiction",
+    "version": "1.2.2",
     "baseUrl": "https://www.fanfiction.net",
     "lang": "English",
     "defaultContentType": "novel",
