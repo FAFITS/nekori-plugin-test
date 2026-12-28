@@ -3,7 +3,7 @@
     "apiVersion": 3,
     "id": "archiveofourown",
     "name": "Archive Of Our Own",
-    "version": "2.0.5",
+    "version": "2.0.6",
     "baseUrl": "https://archiveofourown.org",
     "lang": "English",
     "defaultContentType": "novel",
