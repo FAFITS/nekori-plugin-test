@@ -15,7 +15,7 @@ const profile = (count = 2) =>
   <a href="/u/1/Author">Author, Jr.</a><div class="xcontrast_txt">Summary</div>
   <span class="xgray">Rated: T - English - Sci-Fi/Hurt/Comfort - Chapters: ${count} - Status: Complete</span></div>`;
 
-test('FanFiction: Popular/Latest differ and direct/final archive pages use real next links', async () => {
+test('FanFiction: archive sort defaults to Update Date and Latest forces Update Date', async () => {
   const { plugin, requests } = await fictionFixture(source, {
     '/book/Harry-Potter/': url =>
       page(
@@ -25,16 +25,27 @@ test('FanFiction: Popular/Latest differ and direct/final archive pages use real 
           : '<a href="?p=2">Next »</a>',
       ),
   });
+  const { definitions } = await plugin.filters();
+  assert.equal(
+    definitions.find(filter => filter.key === 'sort')?.defaultValue,
+    '1',
+  );
   const first = await plugin.homepageAction({ action: popular, page: 1 });
   assert.equal(first.items.length, 1);
   assert.equal(first.hasNextPage, true);
-  assert.equal(requests[0].url.searchParams.get('srt'), '4');
+  assert.equal(requests[0].url.searchParams.get('srt'), '1');
   await plugin.homepageAction({ action: latest, page: 1 });
   assert.equal(requests[1].url.searchParams.get('srt'), '1');
   const last = await plugin.homepageAction({ action: popular, page: 9 });
   assert.equal(requests[2].url.searchParams.get('p'), '9');
   assert.equal(last.hasNextPage, false);
   assert.equal(first.items[0].cover, 'https://www.fanfiction.net/image/1/180/');
+  await plugin.homepageAction({
+    action: popular,
+    page: 1,
+    filters: { sort: '4' },
+  });
+  assert.equal(requests[3].url.searchParams.get('srt'), '4');
 });
 
 test('FanFiction: keyword/filter search, exact server parameter mappings and cold page access', async () => {
@@ -70,6 +81,37 @@ test('FanFiction: keyword/filter search, exact server parameter mappings and col
   assert.equal(result.hasNextPage, false);
   assert.equal(requests.length, 2);
   assert.ok(requests.every(({ request }) => request.signal));
+});
+
+test('FanFiction: category paths normalize case and singular autocomplete prefixes use one index', async () => {
+  const { plugin, requests } = await fictionFixture(source, {
+    '/book/':
+      '<a href="/book/Harry-Potter/">Harry Potter</a><a href="/book/Harry-Potter-and-the-Methods-of-Rationality/">Harry Potter and the Methods of Rationality</a>',
+    '/book/Harry-Potter/': page(),
+    '/anime/Naruto/': page(),
+  });
+  const suggestions = await plugin.filterSuggestions({
+    kind: 'filter',
+    filterKey: 'fandoms',
+    query: 'Book: Harry Potter',
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url.pathname, '/book/');
+  assert.equal(suggestions.suggestions.length, 2);
+  assert.equal(suggestions.suggestions[0].value, '/book/Harry-Potter/');
+  assert.equal(suggestions.suggestions[0].label, 'Books: Harry Potter');
+  await plugin.search({
+    query: '',
+    page: 1,
+    filters: { fandoms: ['/Anime/Naruto/'] },
+  });
+  assert.equal(requests[1].url.pathname, '/anime/Naruto/');
+  await plugin.search({
+    query: '',
+    page: 1,
+    filters: { fandoms: ['Book: Harry Potter'] },
+  });
+  assert.equal(requests[2].url.pathname, '/book/Harry-Potter/');
 });
 
 test('FanFiction: empty-keyword search browses; multi-fandom union deduplicates story IDs', async () => {
@@ -125,6 +167,10 @@ test('FanFiction: raw paths, real title/author/genres, complete oldest-first cha
   );
   assert.equal(result.chapters[1].path, chapter);
   assert.equal((await plugin.resolveUrl({ path: raw, kind: 'work' })).url, raw);
+  assert.equal(
+    (await plugin.resolveUrl({ path: chapter, kind: 'chapter' })).url,
+    'https://www.fanfiction.net/s/42/2/',
+  );
 });
 
 test('FanFiction: one-shots work; missing metadata/dropdowns and truncated chapter lists fail', async () => {
@@ -184,9 +230,62 @@ test('FanFiction: challenge returns a chapter checkpoint, never a ready body or 
   assert.equal(result.noPrefetch, true);
   await assert.rejects(
     plugin.search({ query: 'test', page: 1 }),
-    /verification/,
+    error => /verification/.test(error.message) && error.status === 403,
   );
-  await assert.rejects(plugin.search({ query: '', page: 1 }), /HTTP 429/);
+  await assert.rejects(
+    plugin.search({ query: '', page: 1 }),
+    error => /HTTP 429/.test(error.message) && error.status === 429,
+  );
+});
+
+test('FanFiction: challenge headers and titles are detected case-insensitively', async () => {
+  const { plugin } = await fictionFixture(source, {
+    [chapter]: new Response('<div id="storytext"><p>Hidden</p></div>', {
+      status: 200,
+      headers: { 'cf-mitigated': 'Challenge' },
+    }),
+    '/search/': new Response('<title>Please Wait... | Cloudflare</title>', {
+      status: 503,
+    }),
+  });
+  const result = await plugin.chapter({ work, path: chapter });
+  assert.equal(result.state, 'checkpoint');
+  await assert.rejects(
+    plugin.search({ query: 'test', page: 1 }),
+    error => /verification/.test(error.message) && error.status === 403,
+  );
+});
+
+test('FanFiction: chapter images keep safe sources and alt text but drop unsafe URLs', async () => {
+  const { plugin } = await fictionFixture(source, {
+    [chapter]:
+      '<div id="storytext"><p>Scene</p><img data-original="/image/7/180/" alt="Map" onerror="bad()"><img src="javascript:bad()" alt="Bad"><img src="//cdn.example/image.png" alt="External"></div>',
+  });
+  const result = await plugin.chapter({ work, path: chapter });
+  assert.match(result.html, /<p>Scene<\/p>/);
+  assert.match(
+    result.html,
+    /<img src="https:\/\/www\.fanfiction\.net\/image\/7\/180\/"[^>]*alt="Map">/,
+  );
+  assert.match(
+    result.html,
+    /<img src="https:\/\/cdn\.example\/image\.png"[^>]*alt="External">/,
+  );
+  assert.doesNotMatch(result.html, /bad|javascript|onerror|data-original/);
+});
+
+test('FanFiction: details reports in-progress and unknown status explicitly', async () => {
+  const metadata = status =>
+    `<div id="profile_top"><b class="xcontrast_txt">Status Story</b>
+    <a href="/u/1/Author">Author</a><span class="xgray">Rated: T - English - General - Chapters: 1${
+      status ? ` - Status: ${status}` : ''
+    }</span></div>`;
+  const { plugin } = await fictionFixture(source, {
+    '/s/7/1/': metadata('In-Progress'),
+    '/s/8/1/': metadata(''),
+  });
+  assert.equal((await plugin.details({ path: '/s/7/1/' })).status, 'Ongoing');
+  assert.equal((await plugin.details({ path: '/s/8/1/' })).status, 'Unknown');
 });
 
 test('FanFiction: legitimate no-results differs from changed markup and removed stories', async () => {
@@ -249,6 +348,46 @@ test('FanFiction: category-prefixed fandom/crossover suggestions and completed-v
   assert.deepEqual(none.suggestions, []);
 });
 
+test('FanFiction: crossover pair suggestions are order-independent and punctuation-normalized', async () => {
+  const pair =
+    '/Re-Zero-and-Mushoku-Tensei-Jobless-Reincarnation-Crossovers/13033/13713/';
+  const emptyCategories = Object.fromEntries(
+    ['book', 'cartoon', 'comic', 'game', 'misc', 'play', 'movie', 'tv'].map(
+      (route, index) => [
+        `/crossovers/${route}/`,
+        `<a href="/crossovers/Other-${route}/90${index}/">Other ${route}</a>`,
+      ],
+    ),
+  );
+  const { plugin } = await fictionFixture(source, {
+    ...emptyCategories,
+    '/crossovers/anime/':
+      '<a href="/crossovers/Re-Zero/13033/">Re:Zero</a>' +
+      '<a href="/crossovers/Mushoku-Tensei-Jobless-Reincarnation/13713/">Mushoku Tensei: Jobless Reincarnation</a>' +
+      '<a href="/crossovers/Tensei-Shitara-Ken-Deshita/14574/">Tensei Shitara Ken Deshita</a>',
+    '/crossovers/Re-Zero/13033/': `<a href="${pair}">Mushoku Tensei: Jobless Reincarnation</a>`,
+    '/crossovers/Mushoku-Tensei-Jobless-Reincarnation/13713/':
+      '<a href="/Mushoku-Tensei-Jobless-Reincarnation-Crossovers/13713/0/">All crossovers</a>',
+  });
+  for (const query of [
+    'Re:Zero & Mushoku Tensei',
+    'Mushoku Tensei & Re:Zero',
+    'Mushoku Tensei + Re:Zero',
+    'Re Zero x Mushoku Tensei',
+  ]) {
+    const result = await plugin.filterSuggestions({
+      kind: 'filter',
+      filterKey: 'fandoms',
+      query,
+    });
+    assert.deepEqual(
+      result.suggestions.map(option => option.value),
+      [pair],
+      query,
+    );
+  }
+});
+
 test('FanFiction: cancelled network calls propagate without retries or partial success', async () => {
   const controller = new AbortController();
   const { api, requests } = await fictionFixture(source, {
@@ -298,6 +437,14 @@ test('FanFiction: outside URLs and chapter zero are rejected before network acce
   );
   await assert.rejects(
     plugin.chapter({ work, path: '/s/42/0/' }),
+    /invalid story/,
+  );
+  await assert.rejects(
+    plugin.resolveUrl({ path: 'https://evil.test/s/42/1/', kind: 'work' }),
+    /invalid story/,
+  );
+  await assert.rejects(
+    plugin.details({ path: 'http://[malformed' }),
     /invalid story/,
   );
   assert.equal(requests.length, 0);

@@ -41,6 +41,29 @@ function filterText(filters: Values | undefined, key: string): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function normalizeMatchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00c0-\uffff]+/g, ' ')
+    .trim();
+}
+
+function matchScore(query: string, text: string): number {
+  const needle = normalizeMatchText(query);
+  const haystack = normalizeMatchText(text);
+  if (!needle || !haystack) return 0;
+  if (haystack === needle) return 100;
+  if (haystack.startsWith(needle)) return 80;
+  if (haystack.includes(needle)) return 60;
+  const haystackTokens = haystack.split(' ');
+  const needleTokens = needle.split(' ');
+  return needleTokens.every(token => haystackTokens.includes(token)) ? 40 : 0;
+}
+
+function suggestionLabel(option: Option): string {
+  return option.label.replace(/^[^:]+:\s*/, '');
+}
+
 // The filter keeps stable labels/values; the site uses different numeric codes.
 const LENGTH_VALUES: Record<string, string> = {
   '1': '11',
@@ -295,14 +318,11 @@ async function getFilterSuggestions(
     prefixRoute && prefixMatch ? raw.slice(prefixMatch[0].length) : raw
   ).toLowerCase();
   const isCrossover = /[&+]|\s+x\s+|\bcrossovers?\b/i.test(expression);
-  const terms = expression
-    .replace(/\bcrossovers?\b\s*:?/g, '')
-    .split(/\s+|[&+]/)
-    .filter(term => term && term !== 'x');
-  if (!terms.length) return [];
+  const cleaned = expression.replace(/\bcrossovers?\b\s*:?/g, ' ').trim();
+  if (!cleaned) return [];
   const matches = (option: Option) => {
-    const text = `${option.label} ${option.value}`.toLowerCase();
-    return terms.every(term => text.includes(term));
+    const text = `${option.label} ${option.value}`;
+    return matchScore(expression, text) > 0;
   };
   // A category prefix avoids loading all nine indexes when one is sufficient.
   const categories = prefixRoute
@@ -323,26 +343,47 @@ async function getFilterSuggestions(
   ).flat();
   if (!isCrossover) return catalog.filter(matches).slice(0, 20);
 
+  // Match each side independently so pair suggestions do not depend on order.
+  const pairSeparator = /[&+]|\s+x\s+/i;
+  const sides = [
+    ...new Set(
+      (pairSeparator.test(cleaned)
+        ? cleaned.split(pairSeparator)
+        : cleaned.split(/\s+/)
+      )
+        .map(normalizeMatchText)
+        .filter(Boolean),
+    ),
+  ];
+  if (!sides.length) return [];
+
   // Crossover indexes link to fandom directories; each directory contains
   // the actual pair/archive URLs, including FanFiction's numeric IDs.
-  const seeds = catalog
-    .map(option => ({
-      option,
-      score:
-        terms.filter(term => option.label.toLowerCase().includes(term)).length +
-        (terms.join(' ') ===
-        option.label.replace(/^[^:]+:\s*/, '').toLowerCase()
-          ? terms.length
-          : 0),
-    }))
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
+  const seeds: Option[] = [];
+  const seenSeeds = new Set<string>();
+  for (const side of sides) {
+    const candidates = catalog
+      .map(option => ({
+        option,
+        score: matchScore(side, suggestionLabel(option)),
+      }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2);
+    for (const { option } of candidates) {
+      if (seenSeeds.has(option.value)) continue;
+      seenSeeds.add(option.value);
+      seeds.push(option);
+    }
+  }
+  if (!seeds.length) return [];
   const pairs = (
     await collectResults(
-      seeds.map(({ option }) =>
-        getSuggestionPage(ctx, option.value, 'pairs', option.label),
-      ),
+      seeds
+        .slice(0, 6)
+        .map(option =>
+          getSuggestionPage(ctx, option.value, 'pairs', option.label),
+        ),
       ctx.signal,
     )
   ).flat();
@@ -352,7 +393,9 @@ async function getFilterSuggestions(
       // The same pair can be linked in reverse order by the two directories.
       const ids = option.value.match(/\/(\d+)\/(\d+)\/$/);
       const key = ids ? ids.slice(1).sort().join(':') : option.value;
-      if (!matches(option) || seen.has(key)) return false;
+      const text = `${option.label} ${option.value}`;
+      if (seen.has(key) || !sides.every(side => matchScore(side, text) > 0))
+        return false;
       seen.add(key);
       return true;
     })
@@ -440,7 +483,7 @@ function applyBrowseParams(
   selected: Values | undefined,
   showLatest: boolean,
 ): void {
-  const sort = showLatest ? '1' : filterText(selected, 'sort') || '4';
+  const sort = showLatest ? '1' : filterText(selected, 'sort') || '1';
   params.set('srt', sort);
 
   const timeRange = filterText(selected, 'timeRange');
@@ -627,7 +670,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction',
-    version: '1.2.0',
+    version: '1.2.1',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,

@@ -1,29 +1,36 @@
-# FanFiction.Net — Nekori V3
+# FanFiction — Nekori V3
 
-ID `fanfiction.net`, version `1.1.0`. Existing work/chapter identities and filter
+ID `fanfiction.net`, version `1.2.1`. Existing work/chapter identities and filter
 keys are retained; details also accept complete official story URLs.
 
 ## Features
 
-- Popular defaults to Favorites, Latest to Update Date. The default archive is
-  Harry Potter; choose other fandoms/crossovers with the `fandoms` filter.
+- Archive sort defaults to Update Date, and Latest always uses Update Date.
+  The default archive is Harry Potter; choose other fandoms/crossovers with the
+  `fandoms` filter.
 - Archive filters and keyword search have different server capabilities.
   `sort`, `timeRange` and `length` apply without keywords. Keyword search uses
   the separate `searchSort` and `searchLength` fields. Rating, language, genres
   and status apply to both routes.
 - Fandom autocomplete accepts names, official archive paths and category prefixes
-  such as `Anime: Naruto`. For pairs, use `Anime: Naruto & Bleach`.
-- Multiple fandoms merge their independently requested pages, deduplicate by story
-  ID, and continue while at least one archive has an actual next-page link.
+  such as `Anime: Naruto` or `Book: Harry Potter`. For pairs, use
+  `Anime: Naruto & Bleach`; pair order and punctuation differences are ignored,
+  so `Re:Zero & Mushoku Tensei` and `Mushoku Tensei & Re:Zero` return the same
+  crossover. Category paths are normalized case-insensitively.
+- Multiple fandoms are fetched concurrently, deduplicated by story ID, and continue
+  while at least one archive has an actual next-page link.
 - The website cannot restrict keyword search to an exact crossover pair. Browse
   that pair without keywords instead; the plugin reports unsupported combinations
   rather than silently searching a broader category.
-- Details return the complete, ordered `Flat` chapter list and detect missing
-  selectors on multi-chapter works. Chapters preserve prose/paragraphs and images
-  while removing site scripts, unsafe URLs and event handlers.
+- Details report `Completed`, `Ongoing` or `Unknown` from the archive metadata,
+  return the complete, ordered `Flat` chapter list and detect missing selectors on
+  multi-chapter works. Chapters preserve prose/paragraphs, safe image sources and
+  image `alt` text while removing scripts, unsafe URLs and event handlers.
 - Verification pages are not treated as story data. Chapters return a V3
-  checkpoint with `noCache` and `noPrefetch`; listing/detail failures remain errors.
-  Normal Cloudflare telemetry on readable pages is not a challenge.
+  checkpoint with `noCache` and `noPrefetch`; listing/detail failures remain errors
+  with numeric HTTP status codes for blocked responses. Normal Cloudflare telemetry
+  on readable pages is not a challenge, and challenge headers/titles are checked
+  case-insensitively.
 
 ## Verification
 

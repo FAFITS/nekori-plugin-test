@@ -1,7 +1,14 @@
-# Nekori Plugins
+# Nekori Plugins Test
 
-This [LNReader plugins](https://github.com/lnreader/lnreader-plugins) fork builds
-**V3 JavaScript sources** for [Nekori on Android](https://github.com/Yuneko-dev/Nekori).
+This is the `FAFITS/nekori-plugin-test` workspace for developing and testing
+[Nekori](https://github.com/Yuneko-dev/Nekori) plugins. Verified changes move
+to [`FAFITS/nekori-plugins-con`](https://github.com/FAFITS/nekori-plugins-con)
+first, then reach
+[`Yuneko-dev/Nekori-plugins`](https://github.com/Yuneko-dev/Nekori-plugins)
+through a pull request from `FAFITS/nekori-plugins-con`.
+
+The plugin sources are V3 JavaScript sources built on the
+[LNReader plugins](https://github.com/lnreader/lnreader-plugins) ecosystem.
 Sources can return novel, image, mixed or video chapters. The Electron playground
 and checker load the compiled plugins through [NekoriAPI](https://github.com/Yuneko-dev/NekoriAPI).
 
@@ -11,11 +18,11 @@ and checker load the compiled plugins through [NekoriAPI](https://github.com/Yun
 - [Template exercises](plugins/vietnamese/broken_Template/README.md) · [Hako](plugins/vietnamese/LNHako/index.ts) · [M3U](plugins/multi/M3UPlayer/index.ts)
 - Setup for [Dailymotion](plugins/multi/Dailymotion/README.md), [OneDrive](plugins/multi/OneDrive/README.md) and [YouTube](plugins/multi/YouTube/README.md)
 
-Use a V3-capable host. The V3 release target is `nekori/v3/.dist/index.min.json`
-on the raw repository host. The older `nekori/v1.0.0` feed is frozen.
-This build does not generate V1/V2 or vanilla LNReader plugins.
+Use a V3-capable host. Releases from this test repository target
+`nekori/v3/.dist/index.min.json` on `FAFITS/nekori-plugin-test`. This build does
+not generate V1/V2 or vanilla LNReader plugins.
 
-## This test checkout
+## Test workspace
 
 Shared tooling is synced from `Yuneko-dev/Nekori-plugins` commit
 `6d87f7e4`; NekoriAPI is pinned to `844732a38b3c96e1d5f4e7040590cffe3a782aed`.
@@ -23,15 +30,17 @@ The API checkout matches the supplied `NekoriAPI-main` snapshot.
 
 This fork keeps its reduced source set and local source edits. In particular,
 `broken_QBTR` and other disabled backups stay disabled; synchronization does not
-restore the full upstream catalogue or overwrite FanFiction/SyosetuOrg.
-The publish workflow retains the `FAFITS/nekori-plugin-test` repository guard.
+restore the full upstream catalogue or overwrite local source work. The publish
+workflow retains the `FAFITS/nekori-plugin-test` repository guard so only this
+test repository publishes its own `nekori/v3` feed.
+
 AO3's request/error handling uses the new public `readSourceText` helper instead
 of removed SDK compatibility exports; existing work/chapter paths are retained.
 
 `npm run test:release` runs the shared unit/release guards, strict build, asset
-checks and fixtures for the three active local sources. It omits Template and the
-full-catalogue source suites, whose sources are not included here. To run only
-the local active-source fixtures after building:
+checks and fixtures for the local sources in this workspace. It omits Template
+and the full-catalogue source suites, whose sources are not included here. To
+run only the local source fixtures after building:
 
 ```bash
 node --test scripts/test-v3-sources-ao3.mjs scripts/test-v3-sources-fanfiction.mjs scripts/test-v3-sources-hameln.mjs
@@ -42,9 +51,15 @@ only the additional Template examples when the Template source is absent.
 
 ## Install URL
 
+Use this repository's test feed to try this workspace's plugins in a V3-capable
+host:
+
 ```sh
-https://raw.githubusercontent.com/Yuneko-dev/Nekori-plugins/nekori/v3/.dist/index.min.json
+https://raw.githubusercontent.com/FAFITS/nekori-plugin-test/nekori/v3/.dist/index.min.json
 ```
+
+This feed is rebuilt from `master` in this repository and is separate from the
+`FAFITS/nekori-plugins-con` and main `Yuneko-dev/Nekori-plugins` feeds.
 
 ## Development
 
@@ -165,18 +180,22 @@ the check. The local checker still reports all of these as needing attention.
 
 ## Releases
 
-[Publish Plugins](.github/workflows/publish-plugins.yml) builds on PRs targeting
-`master` or `refactor`, manual dispatch and matching `master` pushes. It runs the
-release fixture, strict build, asset checks and source fixtures. It stages the
-indexes, current JS bundles and referenced assets only. Local `publish:plugins`
-and `publish:plugins:windows` scripts also **stage locally**. Only matching
-pushes to `master` in `Yuneko-dev/Nekori-plugins` publish automatically after
-checks pass. The first publication creates `nekori/v3`; later publications
-fast-forward it. Raising a plugin's version signals updates to clients; the index
-is a complete snapshot, with no incremental version filter.
+[Publish Plugins](.github/workflows/publish-plugins.yml) builds on pull requests
+targeting `master` or `refactor`, manual dispatch and matching `master` pushes.
+It runs the release fixture, strict build, asset checks and source fixtures. It
+stages the indexes, current JS bundles and referenced assets only. Local
+`publish:plugins` and `publish:plugins:windows` scripts also **stage locally**.
+Only matching pushes to `master` in `FAFITS/nekori-plugin-test` publish
+automatically after checks pass. The first publication creates `nekori/v3`; later
+publications fast-forward it. The published feed is the test feed documented
+above; move verified plugins to `FAFITS/nekori-plugins-con`, then open a pull
+request from that repository to `Yuneko-dev/Nekori-plugins` for production
+release. Raising a plugin's version signals updates to clients; the index is a
+complete snapshot, with no incremental version filter.
 
 ## License and attribution
 
 [MIT](LICENSE). The developers are not affiliated with content providers.
-For plugin issues or removal requests, [open an issue](https://github.com/Yuneko-dev/Nekori-plugins/issues).
+For plugin issues or removal requests in this test workspace,
+[open an issue](https://github.com/FAFITS/nekori-plugin-test/issues).
 See also the inherited [blacklist](BLACKLIST.json) and [historical Komga note](docs/komga-plugin.md).

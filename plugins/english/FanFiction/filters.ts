@@ -72,7 +72,7 @@ export const filters = [
     key: 'sort',
     type: InputType.Picker,
     label: 'Archive sort (without keywords)',
-    defaultValue: '4',
+    defaultValue: '1',
     options: [
       { label: 'Sort: Update Date', value: '1' },
       { label: 'Publish Date', value: '2' },
