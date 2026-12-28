@@ -20,6 +20,9 @@ import { type CheerioAPI, load as loadCheerio } from 'cheerio';
 
 import {
   CATEGORY_PREFIX_ALIASES,
+  DEFAULT_ARCHIVE_SORT,
+  DEFAULT_RATING,
+  DEFAULT_SEARCH_SORT,
   FANDOM_CATEGORIES,
   filters,
   KNOWN_GENRES,
@@ -483,12 +486,14 @@ function applyBrowseParams(
   selected: Values | undefined,
   showLatest: boolean,
 ): void {
-  const sort = showLatest ? '1' : filterText(selected, 'sort') || '1';
+  const sort = showLatest
+    ? DEFAULT_ARCHIVE_SORT
+    : filterText(selected, 'sort') || DEFAULT_ARCHIVE_SORT;
   params.set('srt', sort);
 
   const timeRange = filterText(selected, 'timeRange');
   if (timeRange && timeRange !== '0') params.set('t', timeRange);
-  const rating = filterText(selected, 'rating') || '103';
+  const rating = filterText(selected, 'rating') || DEFAULT_RATING;
   if (rating) params.set('r', rating);
   const language = filterText(selected, 'language');
   if (language && language !== '0') params.set('lan', language);
@@ -508,14 +513,14 @@ function applySearchParams(
   categoryId?: string,
 ): void {
   if (categoryId) params.set('categoryid', categoryId);
-  const sort =
+  const searchSort =
     typeof selected?.searchSort === 'string'
       ? selected.searchSort
-      : 'dateupdate';
-  if (sort) params.set('sort', sort);
+      : DEFAULT_SEARCH_SORT;
+  if (searchSort) params.set('sort', searchSort);
   const words = filterText(selected, 'searchLength');
   if (words && words !== '0') params.set('words', words);
-  const rating = filterText(selected, 'rating') || '103';
+  const rating = filterText(selected, 'rating') || DEFAULT_RATING;
   if (rating) params.set('censorid', rating);
   const language = filterText(selected, 'language');
   if (language && language !== '0') params.set('languageid', language);
@@ -670,7 +675,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction',
-    version: '1.2.2',
+    version: '1.2.3',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,

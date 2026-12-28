@@ -1,5 +1,9 @@
 import { type FilterNode, InputType } from '@nekori/api/plugin';
 
+export const DEFAULT_ARCHIVE_SORT = '1';
+export const DEFAULT_RATING = '10';
+export const DEFAULT_SEARCH_SORT = '';
+
 const GENRE_OPTIONS = [
   { label: 'Adventure', value: '6' },
   { label: 'Angst', value: '10' },
@@ -72,7 +76,7 @@ export const filters = [
     key: 'sort',
     type: InputType.Picker,
     label: 'Archive sort (without keywords)',
-    defaultValue: '1',
+    defaultValue: DEFAULT_ARCHIVE_SORT,
     options: [
       { label: 'Sort: Update Date', value: '1' },
       { label: 'Publish Date', value: '2' },
@@ -104,10 +108,10 @@ export const filters = [
     key: 'rating',
     type: InputType.Picker,
     label: 'Rating',
-    defaultValue: '103',
+    defaultValue: DEFAULT_RATING,
     options: [
+      { label: 'Rating: All', value: DEFAULT_RATING },
       { label: 'Rated K -> T', value: '103' },
-      { label: 'Rating: All', value: '10' },
       { label: 'Rated K -> K+', value: '102' },
       { label: 'Rated K', value: '1' },
       { label: 'Rated K+', value: '2' },
@@ -175,7 +179,7 @@ export const filters = [
     key: 'searchSort',
     type: InputType.Picker,
     label: 'Keyword search sort',
-    defaultValue: 'dateupdate',
+    defaultValue: DEFAULT_SEARCH_SORT,
     options: [
       { label: 'Relevance', value: '' },
       { label: 'Update date', value: 'dateupdate' },

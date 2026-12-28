@@ -1,13 +1,15 @@
 # FanFiction — Nekori V3
 
-ID `fanfiction.net`, version `1.2.1`. Existing work/chapter identities and filter
+ID `fanfiction.net`, version `1.2.3`. Existing work/chapter identities and filter
 keys are retained; details also accept complete official story URLs.
 
 ## Features
 
 - Archive sort defaults to Update Date, and Latest always uses Update Date.
-  The default archive is Harry Potter; choose other fandoms/crossovers with the
-  `fandoms` filter.
+  Rating defaults to All, including M-rated works; choose `Rated K -> T` to
+  exclude them. Keyword search sort defaults to Relevance, with Update Date and
+  Publish Date selectable. The default archive is Harry Potter; choose other
+  fandoms/crossovers with the `fandoms` filter.
 - Archive filters and keyword search have different server capabilities.
   `sort`, `timeRange` and `length` apply without keywords. Keyword search uses
   the separate `searchSort` and `searchLength` fields. Rating, language, genres

@@ -15,7 +15,7 @@ const profile = (count = 2) =>
   <a href="/u/1/Author">Author, Jr.</a><div class="xcontrast_txt">Summary</div>
   <span class="xgray">Rated: T - English - Sci-Fi/Hurt/Comfort - Chapters: ${count} - Status: Complete</span></div>`;
 
-test('FanFiction: archive sort defaults to Update Date and Latest forces Update Date', async () => {
+test('FanFiction: archive defaults to Update Date and Rating All with explicit overrides and Latest forced sort', async () => {
   const { plugin, requests } = await fictionFixture(source, {
     '/book/Harry-Potter/': url =>
       page(
@@ -26,26 +26,45 @@ test('FanFiction: archive sort defaults to Update Date and Latest forces Update 
       ),
   });
   const { definitions } = await plugin.filters();
-  assert.equal(
-    definitions.find(filter => filter.key === 'sort')?.defaultValue,
-    '1',
+  const defaults = Object.fromEntries(
+    definitions
+      .filter(filter => ['sort', 'rating', 'searchSort'].includes(filter.key))
+      .map(filter => [filter.key, filter.defaultValue]),
   );
+  assert.deepEqual(defaults, {
+    sort: '1',
+    rating: '10',
+    searchSort: '',
+  });
   const first = await plugin.homepageAction({ action: popular, page: 1 });
   assert.equal(first.items.length, 1);
   assert.equal(first.hasNextPage, true);
   assert.equal(requests[0].url.searchParams.get('srt'), '1');
+  assert.equal(requests[0].url.searchParams.get('r'), '10');
+  assert.equal(requests[0].url.searchParams.get('p'), null);
   await plugin.homepageAction({ action: latest, page: 1 });
   assert.equal(requests[1].url.searchParams.get('srt'), '1');
+  assert.equal(requests[1].url.searchParams.get('r'), '10');
   const last = await plugin.homepageAction({ action: popular, page: 9 });
   assert.equal(requests[2].url.searchParams.get('p'), '9');
+  assert.equal(requests[2].url.searchParams.get('srt'), '1');
+  assert.equal(requests[2].url.searchParams.get('r'), '10');
   assert.equal(last.hasNextPage, false);
   assert.equal(first.items[0].cover, 'https://www.fanfiction.net/image/1/180/');
   await plugin.homepageAction({
     action: popular,
     page: 1,
-    filters: { sort: '4' },
+    filters: { sort: '4', rating: '103' },
   });
   assert.equal(requests[3].url.searchParams.get('srt'), '4');
+  assert.equal(requests[3].url.searchParams.get('r'), '103');
+  await plugin.homepageAction({
+    action: latest,
+    page: 1,
+    filters: { sort: '4', rating: '103' },
+  });
+  assert.equal(requests[4].url.searchParams.get('srt'), '1');
+  assert.equal(requests[4].url.searchParams.get('r'), '103');
 });
 
 test('FanFiction: keyword/filter search, exact server parameter mappings and cold page access', async () => {
@@ -81,6 +100,71 @@ test('FanFiction: keyword/filter search, exact server parameter mappings and col
   assert.equal(result.hasNextPage, false);
   assert.equal(requests.length, 2);
   assert.ok(requests.every(({ request }) => request.signal));
+});
+
+test('FanFiction: keyword search defaults match website and explicit rating/sort overrides are honored', async () => {
+  const title =
+    'A Depressed Magician, Starting Life in Another World From Zero';
+  const storyPath = '/s/14289144/1/A-Depressed-Magician';
+  const { plugin, requests } = await fictionFixture(source, {
+    '/search/': url =>
+      page(
+        url.searchParams.get('censorid') === '103'
+          ? 'No result found matching your keyword(s)/phrase.'
+          : card(storyPath, title),
+      ),
+  });
+  const defaultResult = await plugin.search({ query: title, page: 1 });
+  assert.equal(defaultResult.items.length, 1);
+  assert.equal(defaultResult.items[0].title, title);
+  let params = requests[0].url.searchParams;
+  assert.equal(params.get('keywords'), title);
+  assert.equal(params.get('ready'), '1');
+  assert.equal(params.get('type'), 'story');
+  assert.equal(params.get('censorid'), '10');
+  assert.equal(params.get('sort'), null);
+  assert.equal(params.get('ppage'), null);
+
+  const limited = await plugin.search({
+    query: title,
+    page: 1,
+    filters: { rating: '103' },
+  });
+  assert.equal(limited.items.length, 0);
+  params = requests[1].url.searchParams;
+  assert.equal(params.get('censorid'), '103');
+  assert.equal(params.get('sort'), null);
+
+  const explicitAll = await plugin.search({
+    query: title,
+    page: 2,
+    filters: { rating: '10', searchSort: '' },
+  });
+  assert.equal(explicitAll.items.length, 1);
+  params = requests[2].url.searchParams;
+  assert.equal(params.get('censorid'), '10');
+  assert.equal(params.get('sort'), null);
+  assert.equal(params.get('ppage'), '2');
+
+  const mOnly = await plugin.search({
+    query: title,
+    page: 1,
+    filters: { rating: '4', searchSort: 'dateupdate' },
+  });
+  assert.equal(mOnly.items.length, 1);
+  params = requests[3].url.searchParams;
+  assert.equal(params.get('censorid'), '4');
+  assert.equal(params.get('sort'), 'dateupdate');
+
+  const publishDate = await plugin.search({
+    query: title,
+    page: 1,
+    filters: { searchSort: 'datesubmit' },
+  });
+  assert.equal(publishDate.items.length, 1);
+  params = requests[4].url.searchParams;
+  assert.equal(params.get('censorid'), '10');
+  assert.equal(params.get('sort'), 'datesubmit');
 });
 
 test('FanFiction: category paths normalize case and singular autocomplete prefixes use one index', async () => {
@@ -127,6 +211,8 @@ test('FanFiction: empty-keyword search browses; multi-fandom union deduplicates 
   });
   await plugin.search({ query: '', page: 1 });
   assert.equal(requests[0].url.pathname, '/book/Harry-Potter/');
+  assert.equal(requests[0].url.searchParams.get('srt'), '1');
+  assert.equal(requests[0].url.searchParams.get('r'), '10');
   const result = await plugin.search({
     query: '',
     page: 1,
@@ -134,6 +220,22 @@ test('FanFiction: empty-keyword search browses; multi-fandom union deduplicates 
   });
   assert.equal(result.items.length, 1);
   assert.equal(result.hasNextPage, true);
+  assert.equal(requests[1].url.searchParams.get('srt'), '1');
+  assert.equal(requests[1].url.searchParams.get('r'), '10');
+  assert.equal(requests[2].url.searchParams.get('srt'), '1');
+  assert.equal(requests[2].url.searchParams.get('r'), '10');
+  await plugin.search({
+    query: '',
+    page: 1,
+    filters: {
+      fandoms: ['/book/Harry-Potter/'],
+      sort: '4',
+      rating: '103',
+    },
+  });
+  assert.equal(requests[3].url.pathname, '/book/Harry-Potter/');
+  assert.equal(requests[3].url.searchParams.get('srt'), '4');
+  assert.equal(requests[3].url.searchParams.get('r'), '103');
 });
 
 test('FanFiction: exact crossover pair is browsable but unsupported keyword combinations fail clearly', async () => {
