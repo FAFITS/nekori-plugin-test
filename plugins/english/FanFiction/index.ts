@@ -669,7 +669,7 @@ export default definePlugin(
   {
     apiVersion: 3,
     id: 'fanfiction.net',
-    name: 'FanFiction',
+    name: 'FanFiction.Net',
     version: '1.2.1',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },

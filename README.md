@@ -15,18 +15,12 @@ and checker load the compiled plugins through [NekoriAPI](https://github.com/Yun
 - [Quick start: run Template, write a complete offline plugin, test on Android](docs/quickstart.md)
 - [NekoriAPI V3 authoring guide](https://github.com/Yuneko-dev/NekoriAPI/tree/main/docs/v3) · [SDK reference](https://github.com/Yuneko-dev/NekoriAPI/blob/main/packages/api/README.md#author-a-v3-plugin)
 - [Authoring reference](docs/docs.md) · [Tài liệu tiếng Việt](docs/docs_vi.md)
-- [Template exercises](plugins/vietnamese/broken_Template/README.md) · [Hako](plugins/vietnamese/LNHako/index.ts) · [M3U](plugins/multi/M3UPlayer/index.ts)
-- Setup for [Dailymotion](plugins/multi/Dailymotion/README.md), [OneDrive](plugins/multi/OneDrive/README.md) and [YouTube](plugins/multi/YouTube/README.md)
 
 Use a V3-capable host. Releases from this test repository target
 `nekori/v3/.dist/index.min.json` on `FAFITS/nekori-plugin-test`. This build does
 not generate V1/V2 or vanilla LNReader plugins.
 
 ## Test workspace
-
-Shared tooling is synced from `Yuneko-dev/Nekori-plugins` commit
-`6d87f7e4`; NekoriAPI is pinned to `844732a38b3c96e1d5f4e7040590cffe3a782aed`.
-The API checkout matches the supplied `NekoriAPI-main` snapshot.
 
 This fork keeps its reduced source set and local source edits. In particular,
 `broken_QBTR` and other disabled backups stay disabled; synchronization does not
