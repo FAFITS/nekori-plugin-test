@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { URL } from 'node:url';
+import { join } from 'node:path';
+import process from 'node:process';
+import { fileURLToPath, URL } from 'node:url';
 import { init } from '@nekori/api';
 
 const require = createRequire(import.meta.url);
 const { Request, Response } = globalThis;
 export const popular = { type: 'popular' };
 export const latest = { type: 'latest' };
+
+const pluginDirectory =
+  process.env.NEKORI_TEST_PLUGIN_DIR ??
+  fileURLToPath(new URL('../.js/plugins/', import.meta.url));
 
 // Exercise the built bundles through the real V3 runtime, never the site/network.
 export async function fictionFixture(
@@ -45,10 +51,7 @@ export async function fictionFixture(
       return result instanceof Response ? result.clone() : new Response(result);
     },
   });
-  const code = readFileSync(
-    new URL('../.js/plugins/' + source + '.js', import.meta.url),
-    'utf8',
-  );
+  const code = readFileSync(join(pluginDirectory, source + '.js'), 'utf8');
   const load = () =>
     api.load(id, code, id, true, {
       languageDirectory: source.split('/')[0],

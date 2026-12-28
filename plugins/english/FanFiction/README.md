@@ -1,6 +1,6 @@
 # FanFiction — Nekori V3
 
-ID `fanfiction.net`, version `1.2.3`. Existing work/chapter identities and filter
+ID `fanfiction.net`, version `1.2.4`. Existing work/chapter identities and filter
 keys are retained; details also accept complete official story URLs.
 
 ## Features

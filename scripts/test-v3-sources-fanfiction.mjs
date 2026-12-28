@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { fictionFixture, latest, popular } from './v3-fiction-fixture.mjs';
 
 const { AbortController, Response } = globalThis;
@@ -167,6 +168,60 @@ test('FanFiction: keyword search defaults match website and explicit rating/sort
   assert.equal(params.get('sort'), 'datesubmit');
 });
 
+test('FanFiction: optional filter parameters omit zero values and keep browse/search mappings separate', async () => {
+  const { plugin, requests } = await fictionFixture(source, {
+    '/book/Harry-Potter/': page(),
+    '/search/': page(),
+  });
+  const selected = {
+    timeRange: '2',
+    language: '37',
+    genre: '20',
+    genreB: '13',
+    status: '2',
+    length: '2',
+    searchLength: '6',
+  };
+  await plugin.search({ query: '', page: 1, filters: selected });
+  assert.deepEqual(Object.fromEntries(requests[0].url.searchParams), {
+    srt: '1',
+    t: '2',
+    r: '10',
+    lan: '37',
+    g1: '20',
+    g2: '13',
+    len: '51',
+    s: '2',
+  });
+  await plugin.search({ query: 'test', page: 1, filters: selected });
+  assert.deepEqual(Object.fromEntries(requests[1].url.searchParams), {
+    keywords: 'test',
+    ready: '1',
+    type: 'story',
+    words: '6',
+    censorid: '10',
+    languageid: '37',
+    genreid1: '20',
+    genreid2: '13',
+    statusid: '2',
+  });
+  const zeroes = Object.fromEntries(
+    Object.keys(selected).map(key => [key, '0']),
+  );
+  await plugin.search({ query: '', page: 1, filters: zeroes });
+  assert.deepEqual(Object.fromEntries(requests[2].url.searchParams), {
+    srt: '1',
+    r: '10',
+  });
+  await plugin.search({ query: 'test', page: 1, filters: zeroes });
+  assert.deepEqual(Object.fromEntries(requests[3].url.searchParams), {
+    keywords: 'test',
+    ready: '1',
+    type: 'story',
+    censorid: '10',
+  });
+});
+
 test('FanFiction: category paths normalize case and singular autocomplete prefixes use one index', async () => {
   const { plugin, requests } = await fictionFixture(source, {
     '/book/':
@@ -196,6 +251,29 @@ test('FanFiction: category paths normalize case and singular autocomplete prefix
     filters: { fandoms: ['Book: Harry Potter'] },
   });
   assert.equal(requests[2].url.pathname, '/book/Harry-Potter/');
+});
+
+test('FanFiction: all category routes normalize without fetching suggestion indexes', async () => {
+  const { plugin, requests } = await fictionFixture(source, {});
+  for (const route of [
+    'anime',
+    'book',
+    'cartoon',
+    'comic',
+    'game',
+    'misc',
+    'play',
+    'movie',
+    'tv',
+  ]) {
+    const result = await plugin.filterSuggestions({
+      kind: 'filter',
+      filterKey: 'fandoms',
+      query: `https://www.fanfiction.net/${route.toUpperCase()}/Example/?p=2#top`,
+    });
+    assert.equal(result.suggestions[0].value, `/${route}/Example/`);
+  }
+  assert.equal(requests.length, 0);
 });
 
 test('FanFiction: empty-keyword search browses; multi-fandom union deduplicates story IDs', async () => {
@@ -390,6 +468,58 @@ test('FanFiction: details reports in-progress and unknown status explicitly', as
   assert.equal((await plugin.details({ path: '/s/8/1/' })).status, 'Unknown');
 });
 
+test('FanFiction: covers and chapter images retain their distinct lazy-source priorities', async () => {
+  const image =
+    '<img data-original="/image/7/60/" data-src="/image/8/75/" src="/image/9/75/" alt="Map">';
+  const { plugin } = await fictionFixture(source, {
+    '/book/Harry-Potter/': page(
+      `<div class="z-list"><a class="stitle" href="${work}">Story</a>${image}</div>`,
+    ),
+    [work]: profile(1).replace('</div>', `${image}</div>`),
+    [chapter]: `<div id="storytext">${image}<img data-src="/image/10/180/" src="/placeholder.png"><img src="/image/11/180/"></div>`,
+  });
+  const listing = await plugin.homepageAction({ action: popular, page: 1 });
+  assert.equal(
+    listing.items[0].cover,
+    'https://www.fanfiction.net/image/7/180/',
+  );
+  assert.equal(
+    (await plugin.details({ path: work })).cover,
+    'https://www.fanfiction.net/image/7/180/',
+  );
+  const result = await plugin.chapter({ work, path: chapter });
+  assert.match(
+    result.html,
+    /src="https:\/\/www\.fanfiction\.net\/image\/8\/75\/" alt="Map"/,
+  );
+  assert.match(
+    result.html,
+    /src="https:\/\/www\.fanfiction\.net\/image\/10\/180\/"/,
+  );
+  assert.match(
+    result.html,
+    /src="https:\/\/www\.fanfiction\.net\/image\/11\/180\/"/,
+  );
+  assert.doesNotMatch(
+    result.html,
+    /data-src|data-original|placeholder|image\/7\//,
+  );
+});
+
+test('FanFiction: unrelated xcontrast_2 elements cannot override story metadata', async () => {
+  const { plugin } = await fictionFixture(source, {
+    [work]: profile(1)
+      .replace(
+        '<b ',
+        '<a class="xcontrast_2">Chapters: 99 - Status: Complete</a><b ',
+      )
+      .replace('Status: Complete</span>', 'Status: In-Progress</span>'),
+  });
+  const result = await plugin.details({ path: work });
+  assert.equal(result.status, 'Ongoing');
+  assert.equal(result.chapters.length, 1);
+});
+
 test('FanFiction: legitimate no-results differs from changed markup and removed stories', async () => {
   const { plugin } = await fictionFixture(source, {
     '/search/': page(
@@ -529,6 +659,104 @@ test('FanFiction: failed suggestion requests are retried, not retained as reject
     '/anime/Naruto/',
   );
   assert.equal(attempt, 2);
+});
+
+test('FanFiction: category ID cache stores successful values but not failed resolutions', async () => {
+  let attempt = 0;
+  const { plugin, requests } = await fictionFixture(source, {
+    '/anime/Naruto/': () =>
+      ++attempt === 1
+        ? '<p>Missing category</p>'
+        : '<script>cid1=1402</script>',
+    '/search/': page(),
+  });
+  const input = {
+    query: 'test',
+    page: 1,
+    filters: { fandoms: ['/anime/Naruto/'] },
+  };
+  await assert.rejects(plugin.search(input), /category ID/);
+  await plugin.search(input);
+  await plugin.search(input);
+  assert.equal(attempt, 2);
+  assert.equal(requests.length, 4);
+  assert.ok(
+    requests
+      .filter(({ url }) => url.pathname === '/search/')
+      .every(({ url }) => url.searchParams.get('categoryid') === '1402'),
+  );
+});
+
+test('FanFiction: a failed multi-fandom browse waits for sibling responses and never returns partial results', async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { plugin } = await fictionFixture(source, {
+    '/anime/Naruto/': new Response('Unavailable', { status: 503 }),
+    '/anime/Bleach/': () => {
+      started.resolve();
+      return response.promise;
+    },
+  });
+  let finished = false;
+  const pending = plugin.search({
+    query: '',
+    page: 1,
+    filters: { fandoms: ['/anime/Naruto/', '/anime/Bleach/'] },
+  });
+  pending.then(
+    () => {
+      finished = true;
+    },
+    () => {
+      finished = true;
+    },
+  );
+  const rejection = assert.rejects(pending, /HTTP 503/);
+  await started.promise;
+  try {
+    await setImmediate();
+    assert.equal(finished, false);
+  } finally {
+    response.resolve(page());
+    await rejection;
+  }
+});
+
+test('FanFiction: shared source URL validation rejects unsafe URLs and accepts official hosts', async () => {
+  const { plugin, requests } = await fictionFixture(source, {
+    '/book/Harry-Potter/': page(
+      card('https://evil.test/s/98/1/') +
+        card('https://user:password@www.fanfiction.net/s/97/1/') +
+        card('ftp://www.fanfiction.net/s/96/1/') +
+        card('https://m.fanfiction.net/s/42/1/'),
+    ),
+  });
+  for (const path of [
+    'https://www.fanfiction.net.evil.test/s/42/1/',
+    'https://user:password@www.fanfiction.net/s/42/1/',
+    'ftp://www.fanfiction.net/s/42/1/',
+    '/s/42/9007199254740992/',
+  ]) {
+    await assert.rejects(plugin.details({ path }), /invalid story/);
+    await assert.rejects(
+      plugin.resolveUrl({ path, kind: 'chapter' }),
+      /invalid story/,
+    );
+  }
+  for (const host of [
+    'fanfiction.net',
+    'www.fanfiction.net',
+    'm.fanfiction.net',
+  ]) {
+    const path = `https://${host}/s/42/1/`;
+    assert.equal((await plugin.resolveUrl({ path, kind: 'work' })).url, path);
+  }
+  assert.equal(requests.length, 0);
+  const result = await plugin.homepageAction({ action: popular, page: 1 });
+  assert.deepEqual(
+    result.items.map(item => item.path),
+    ['https://m.fanfiction.net/s/42/1/'],
+  );
 });
 
 test('FanFiction: outside URLs and chapter zero are rejected before network access', async () => {

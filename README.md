@@ -40,6 +40,9 @@ run only the local source fixtures after building:
 node --test scripts/test-v3-sources-ao3.mjs scripts/test-v3-sources-fanfiction.mjs scripts/test-v3-sources-hameln.mjs
 ```
 
+Set `NEKORI_TEST_PLUGIN_DIR` to another checkout's `.js/plugins` directory to
+run the FanFiction fixture against that checkout's built bundle.
+
 `npm run test:webview` still exercises the Electron backend; it explicitly skips
 only the additional Template examples when the Template source is absent.
 

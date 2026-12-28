@@ -29,6 +29,7 @@ import {
 } from './filters';
 
 const BASE_URL = 'https://www.fanfiction.net';
+const SOURCE_HOST = /^(?:www\.|m\.)?fanfiction\.net$/;
 
 type SuggestionKind = 'fandom' | 'crossovers' | 'pairs';
 
@@ -82,6 +83,10 @@ const LENGTH_VALUES: Record<string, string> = {
 
 const categoryIds = new Map<string, string>();
 
+function isCategoryRoute(route: string): boolean {
+  return Object.prototype.hasOwnProperty.call(FANDOM_CATEGORIES, route);
+}
+
 function selectedFandomPaths(selected: Values | undefined): string[] {
   return Array.isArray(selected?.fandoms)
     ? selected.fandoms
@@ -105,19 +110,12 @@ function normalizeFandomPath(
   }
   path = `/${path.replace(/^\/+/, '').split(/[?#]/)[0].replace(/\/+$/, '')}/`;
   const route = path.match(/^\/([^/]+)\//);
-  if (
-    route &&
-    Object.prototype.hasOwnProperty.call(
-      FANDOM_CATEGORIES,
-      route[1].toLowerCase(),
-    )
-  ) {
+  if (route && isCategoryRoute(route[1].toLowerCase())) {
     path = `/${route[1].toLowerCase()}/${path.slice(route[0].length)}`;
   }
+  const category = path.match(/^\/([^/]+)\/[^/]+\/$/)?.[1];
   if (
-    /^\/(?:anime|book|cartoon|comic|game|misc|play|movie|tv)\/[^/]+\/$/.test(
-      path,
-    ) ||
+    (category !== undefined && isCategoryRoute(category)) ||
     /^\/[^/]+[-_]Crossovers\/\d+\/\d+\/$/i.test(path) ||
     /^\/j\/\d+\/\d+\/\d+\/$/.test(path) ||
     (allowDirectory && /^\/crossovers\/[^/]+\/\d+\/$/.test(path))
@@ -167,14 +165,37 @@ function safeHttpUrl(raw: string | undefined, base: string): URL | undefined {
   }
 }
 
+function isSourceUrl(url: URL): boolean {
+  return (
+    /^https?:$/.test(url.protocol) &&
+    SOURCE_HOST.test(url.hostname) &&
+    !url.username &&
+    !url.password
+  );
+}
+
+function coverSource(image: ReturnType<CheerioAPI>): string | undefined {
+  return (
+    image.attr('data-original') || image.attr('data-src') || image.attr('src')
+  );
+}
+
+function remember<K, V>(
+  cache: Map<K, V>,
+  key: K,
+  value: V,
+  limit: number,
+): void {
+  cache.set(key, value);
+  if (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
+
 async function fetchHtml(ctx: Context, path: string): Promise<string> {
   const url = new URL(path, ctx.baseUrl);
-  if (
-    !/^(?:www\.|m\.)?fanfiction\.net$/.test(url.hostname) ||
-    !/^https?:$/.test(url.protocol) ||
-    url.username ||
-    url.password
-  ) {
+  if (!isSourceUrl(url)) {
     throw new Error('FanFiction: invalid source URL.');
   }
   // FanFiction redirects Android to m.fanfiction.net, which lacks the desktop selectors.
@@ -222,11 +243,10 @@ async function collectResults<T>(
   // using another operation's expiring ctx.fetch or cancellation signal.
   const settled = await Promise.allSettled(pages);
   if (signal.aborted) throw signal.reason ?? new Error('Cancelled');
-  const failed = settled.find(result => result.status === 'rejected');
-  if (failed?.status === 'rejected') throw failed.reason;
   const values: T[] = [];
   for (const result of settled) {
-    if (result.status === 'fulfilled') values.push(result.value);
+    if (result.status === 'rejected') throw result.reason;
+    values.push(result.value);
   }
   return values;
 }
@@ -253,7 +273,7 @@ async function fetchSuggestionPage(
     const isFandom =
       kind === 'fandom' &&
       value.startsWith(path) &&
-      Boolean(value.slice(path.length).match(/^[^/]+\/$/));
+      /^[^/]+\/$/.test(value.slice(path.length));
     const isDirectory =
       kind === 'crossovers' && /^\/crossovers\/[^/]+\/\d+\/$/.test(value);
     const isPair =
@@ -293,11 +313,7 @@ async function getSuggestionPage(
     expires: Date.now() + 30 * 60 * 1000,
     options,
   };
-  suggestionPages.set(key, entry);
-  if (suggestionPages.size > 32) {
-    const oldest = suggestionPages.keys().next().value;
-    if (oldest !== undefined) suggestionPages.delete(oldest);
-  }
+  remember(suggestionPages, key, entry, 32);
   return options;
 }
 
@@ -411,15 +427,14 @@ async function resolveFandomPath(ctx: Context, value: string): Promise<string> {
   if (directPath) return directPath;
   const suggestions = await getFilterSuggestions(ctx, 'fandoms', input);
   const key = input.toLowerCase();
-  const bareKey = key.replace(/^[a-z]+:\s*/, '').trim();
+  const names = new Set(
+    [key, key.replace(/^[a-z]+:\s*/, '').trim()].filter(Boolean),
+  );
   const match =
     suggestions.find(option => {
       const label = option.label.toLowerCase();
       return (
-        label === key ||
-        label.replace(/^[^:]+:\s*/, '') === key ||
-        (bareKey &&
-          (label === bareKey || label.replace(/^[^:]+:\s*/, '') === bareKey))
+        names.has(label) || names.has(suggestionLabel(option).toLowerCase())
       );
     }) || (suggestions.length === 1 ? suggestions[0] : undefined);
   if (!match)
@@ -457,19 +472,13 @@ function parseNovels($: CheerioAPI, baseUrl: string): Work[] {
 
     const url = safeHttpUrl(href, baseUrl);
     const id = url?.pathname.match(/^\/s\/(\d+)(?:\/|$)/)?.[1];
-    if (
-      !url ||
-      !id ||
-      !/^(?:www\.|m\.)?fanfiction\.net$/.test(url.hostname) ||
-      seen.has(id)
-    )
-      return;
+    if (!url || !id || !isSourceUrl(url) || seen.has(id)) return;
     seen.add(id);
 
-    const $img = $el.find('img.cimage, img.lazy, img.cavatar, img').first();
-    const rawCover =
-      $img.attr('data-original') || $img.attr('data-src') || $img.attr('src');
-    const cover = extractCoverUrl(baseUrl, rawCover);
+    const cover = extractCoverUrl(
+      baseUrl,
+      coverSource($el.find('img').first()),
+    );
 
     novels.push({
       title: name,
@@ -481,30 +490,33 @@ function parseNovels($: CheerioAPI, baseUrl: string): Work[] {
   return novels;
 }
 
+function setParamIfSet(
+  params: URLSearchParams,
+  key: string,
+  value: string,
+): void {
+  if (value && value !== '0') params.set(key, value);
+}
+
 function applyBrowseParams(
   params: URLSearchParams,
   selected: Values | undefined,
   showLatest: boolean,
 ): void {
-  const sort = showLatest
-    ? DEFAULT_ARCHIVE_SORT
-    : filterText(selected, 'sort') || DEFAULT_ARCHIVE_SORT;
-  params.set('srt', sort);
-
-  const timeRange = filterText(selected, 'timeRange');
-  if (timeRange && timeRange !== '0') params.set('t', timeRange);
-  const rating = filterText(selected, 'rating') || DEFAULT_RATING;
-  if (rating) params.set('r', rating);
-  const language = filterText(selected, 'language');
-  if (language && language !== '0') params.set('lan', language);
-  const genre = filterText(selected, 'genre');
-  if (genre && genre !== '0') params.set('g1', genre);
-  const genreB = filterText(selected, 'genreB');
-  if (genreB && genreB !== '0') params.set('g2', genreB);
+  params.set(
+    'srt',
+    showLatest
+      ? DEFAULT_ARCHIVE_SORT
+      : filterText(selected, 'sort') || DEFAULT_ARCHIVE_SORT,
+  );
+  setParamIfSet(params, 't', filterText(selected, 'timeRange'));
+  params.set('r', filterText(selected, 'rating') || DEFAULT_RATING);
+  setParamIfSet(params, 'lan', filterText(selected, 'language'));
+  setParamIfSet(params, 'g1', filterText(selected, 'genre'));
+  setParamIfSet(params, 'g2', filterText(selected, 'genreB'));
   const length = LENGTH_VALUES[filterText(selected, 'length')];
   if (length) params.set('len', length);
-  const status = filterText(selected, 'status');
-  if (status && status !== '0') params.set('s', status);
+  setParamIfSet(params, 's', filterText(selected, 'status'));
 }
 
 function applySearchParams(
@@ -513,23 +525,14 @@ function applySearchParams(
   categoryId?: string,
 ): void {
   if (categoryId) params.set('categoryid', categoryId);
-  const searchSort =
-    typeof selected?.searchSort === 'string'
-      ? selected.searchSort
-      : DEFAULT_SEARCH_SORT;
+  const searchSort = filterText(selected, 'searchSort') || DEFAULT_SEARCH_SORT;
   if (searchSort) params.set('sort', searchSort);
-  const words = filterText(selected, 'searchLength');
-  if (words && words !== '0') params.set('words', words);
-  const rating = filterText(selected, 'rating') || DEFAULT_RATING;
-  if (rating) params.set('censorid', rating);
-  const language = filterText(selected, 'language');
-  if (language && language !== '0') params.set('languageid', language);
-  const genre = filterText(selected, 'genre');
-  if (genre && genre !== '0') params.set('genreid1', genre);
-  const genreB = filterText(selected, 'genreB');
-  if (genreB && genreB !== '0') params.set('genreid2', genreB);
-  const status = filterText(selected, 'status');
-  if (status && status !== '0') params.set('statusid', status);
+  setParamIfSet(params, 'words', filterText(selected, 'searchLength'));
+  params.set('censorid', filterText(selected, 'rating') || DEFAULT_RATING);
+  setParamIfSet(params, 'languageid', filterText(selected, 'language'));
+  setParamIfSet(params, 'genreid1', filterText(selected, 'genre'));
+  setParamIfSet(params, 'genreid2', filterText(selected, 'genreB'));
+  setParamIfSet(params, 'statusid', filterText(selected, 'status'));
 }
 
 async function resolveCategoryId(
@@ -546,11 +549,7 @@ async function resolveCategoryId(
       `Could not find the FanFiction category ID for ${fandomPath}.`,
     );
   }
-  categoryIds.set(key, match[1]);
-  if (categoryIds.size > 64) {
-    const oldest = categoryIds.keys().next().value;
-    if (oldest !== undefined) categoryIds.delete(oldest);
-  }
+  remember(categoryIds, key, match[1], 64);
   return match[1];
 }
 
@@ -658,16 +657,13 @@ function storyRef(ctx: Context, path: string) {
   const chapter = Number(match?.[2] || 1);
   if (
     !match ||
-    !/^(?:www\.|m\.)?fanfiction\.net$/.test(url.hostname) ||
-    !/^https?:$/.test(url.protocol) ||
+    !isSourceUrl(url) ||
     !Number.isSafeInteger(chapter) ||
-    chapter <= 0 ||
-    url.username ||
-    url.password
+    chapter <= 0
   ) {
     throw new Error('FanFiction: invalid story/chapter path.');
   }
-  return { id: match[1], chapter, url };
+  return { id: match[1], url };
 }
 
 export default definePlugin(
@@ -675,7 +671,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'fanfiction.net',
     name: 'FanFiction',
-    version: '1.2.3',
+    version: '1.2.4',
     baseUrl: BASE_URL,
     assets: { icon: 'icon.png' },
     defaultContentType: ContentType.Novel,
@@ -754,12 +750,10 @@ export default definePlugin(
         $('#profile_top > div').first().text().trim() ||
         undefined;
 
-      const $img = $(
-        '#profile_top img.cimage, #profile_top img.lazy, #profile_top img.cavatar, #profile_top img',
-      ).first();
-      const rawCover =
-        $img.attr('data-original') || $img.attr('data-src') || $img.attr('src');
-      const cover = extractCoverUrl(ctx.baseUrl, rawCover);
+      const cover = extractCoverUrl(
+        ctx.baseUrl,
+        coverSource($('#profile_top img').first()),
+      );
 
       const infoText =
         $(
