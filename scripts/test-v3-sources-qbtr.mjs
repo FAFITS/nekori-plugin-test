@@ -91,7 +91,7 @@ async function setup(routes, { persistCookies = false } = {}) {
     languageDirectory: 'chinese',
   });
   assert.equal(plugin.metadata.apiVersion, 3);
-  assert.equal(plugin.metadata.version, '1.0.2');
+  assert.equal(plugin.metadata.version, '1.0.1');
   assert.deepEqual(
     (await plugin.homepage()).map(action => action.type),
     actions.map(action => action.type),

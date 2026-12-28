@@ -219,7 +219,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'qbtr.cc',
     name: 'QBTR · 全本同人小说',
-    version: '1.0.2',
+    version: '1.0.1',
     baseUrl: BASE_URL,
     hostPermissions: [BASE_URL + '/*'],
     assets: { icon: 'icon.svg' },
@@ -305,7 +305,6 @@ export default definePlugin(
         authors: author ? [author] : [],
         summary: summary.text().trim(),
         genres: [route.category === 'tongren' ? '同人小说' : '常规小说'],
-        // No reliable per-work status: an archived book may still be unfinished.
         status: WorkStatus.Unknown,
         ...(cover ? { cover } : {}),
         layout: ChapterLayout.Flat,
