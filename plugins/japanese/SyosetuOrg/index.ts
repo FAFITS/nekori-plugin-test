@@ -231,9 +231,8 @@ async function listing(
     search_type: '0',
     page: String(pageNo),
   };
-  // The site's own genre/original-work links use the word search expression.
-  if (keyword || gensaku)
-    params.word = [keyword, gensaku].filter(Boolean).join(' ');
+  // The site's own search form and genre/work links always send a word value.
+  params.word = [keyword, gensaku].filter(Boolean).join(' ');
 
   return fetchSearchResults(ctx, params, pageNo, allowR18);
 }
@@ -659,7 +658,7 @@ export default definePlugin(
     apiVersion: 3,
     id: 'syosetu.org',
     name: 'Hameln (ハーメルン)',
-    version: '1.2.0',
+    version: '1.2.1',
     baseUrl: BASE_URL,
     assets: {
       icon: 'icon.png',

@@ -442,9 +442,9 @@ function parseNovelList(html: string): Work[] {
     });
   }
 
-  // Generic fallback for novel links outside chrome
+  // Generic fallback for novel/detail links outside chrome
   if (!novels.length) {
-    $('a[href*="/novel/"]').each((_idx, el) => {
+    $('a[href]').each((_idx, el) => {
       pushCandidate($(el));
     });
   }
@@ -459,19 +459,20 @@ export function parseListingPage(
   allowR18: boolean,
 ): ListingResult {
   const $ = loadCheerio(html);
-  const text = $('#main, #maind').text() || $('body').text();
-  if (
-    /該当する(?:作品|小説)はありません|検索結果(?:は|が)?ありません|見つかりませんでした|(?:^|\D)0件/.test(
-      text,
-    )
-  ) {
-    return { items: [], hasNextPage: false };
-  }
   const allItems = parseNovelList(html);
-  if (!allItems.length)
+  if (!allItems.length) {
+    const text = $('#main, #maind').text() || $('body').text();
+    if (
+      /該当する(?:作品|小説)はありません|検索結果(?:は|が)?ありません|見つかりませんでした|(?:^|\D)0件/.test(
+        text,
+      )
+    ) {
+      return { items: [], hasNextPage: false };
+    }
     throw new Error(
       '作品一覧が見つからないか、ページ構成が変更されています (Hameln: novel listing was not found or its layout changed.)',
     );
+  }
   const items = allowR18
     ? allItems
     : allItems.filter(item => !item.path.startsWith('/r18/'));
@@ -484,9 +485,7 @@ export function parseListingPage(
       '指定とは異なる検索結果ページが返されました (Hameln returned a different result page.)',
     );
   const current = new URL(currentUrl);
-  const hasNextPage = $(
-    '.paging a[href], .pagination a[href], .pager a[href], a[rel="next"]',
-  )
+  const hasNextPage = $('a[href]')
     .toArray()
     .some(element => {
       try {

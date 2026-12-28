@@ -1,6 +1,6 @@
 # Hameln / syosetu.org — Nekori V3
 
-ID `syosetu.org`, version `1.2.0`. Existing `/novel/ID/`,
+ID `syosetu.org`, version `1.2.1`. Existing `/novel/ID/`,
 `/novel/ID/N.html` and synthetic `/r18/novel/…` identities are retained.
 The plugin icon uses the official Hameln wordmark from Wikimedia Commons
 (`Hameln Logo.png`) on a white square, without upscaling a tiny favicon.
@@ -9,6 +9,9 @@ The plugin icon uses the official Hameln wordmark from Wikimedia Commons
   are supported. Keyword/original-work terms use the site's `word` expression.
 - Search pagination follows actual next-page links, including direct later-page
   access. Empty results, malformed pages and access errors are distinguished.
+- Listing parsing checks found works before applying empty-result text patterns,
+  so mobile pages containing unrelated `0件` counts are not treated as empty.
+  Mobile detail links and generic result anchors are supported as fallbacks.
 - Details support desktop tables, modern episode lists, mobile lists and
   one-shots. Chapters are sorted oldest-first; date-only values use `releaseLabel`
   rather than an invented UTC release time.
