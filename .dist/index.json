@@ -37,7 +37,7 @@
     "apiVersion": 3,
     "id": "syosetu.org",
     "name": "Hameln (ハーメルン)",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "baseUrl": "https://syosetu.org",
     "lang": "日本語",
     "defaultContentType": "novel",
