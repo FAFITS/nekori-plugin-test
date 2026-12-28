@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { URL } from 'node:url';
 import { fictionFixture, latest, popular } from './v3-fiction-fixture.mjs';
 
 const { AbortController, Response } = globalThis;
-const source = 'english/FanFiction';
+const source = existsSync(
+  new URL('../plugins/english/FanFiction/index.ts', import.meta.url),
+)
+  ? 'english/FanFiction'
+  : 'english/broken_FanFiction';
 const work = '/s/42/1/Story';
 const chapter = '/s/42/2/';
 const card = (path = work, title = 'Test Story') =>

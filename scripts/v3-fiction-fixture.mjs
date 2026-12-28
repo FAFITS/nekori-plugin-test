@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
 import { init } from '@nekori/api';
+import { build } from 'esbuild';
 
 const require = createRequire(import.meta.url);
 const { Request, Response } = globalThis;
@@ -15,7 +16,30 @@ const pluginDirectory =
   process.env.NEKORI_TEST_PLUGIN_DIR ??
   fileURLToPath(new URL('../.js/plugins/', import.meta.url));
 
-// Exercise the built bundles through the real V3 runtime, never the site/network.
+async function loadSource(source) {
+  if (
+    source.split('/')[1].startsWith('broken_') &&
+    !process.env.NEKORI_TEST_PLUGIN_DIR
+  ) {
+    const entry = new URL(`../plugins/${source}/index.ts`, import.meta.url);
+    return (
+      await build({
+        entryPoints: [fileURLToPath(entry)],
+        bundle: true,
+        write: false,
+        format: 'cjs',
+        target: 'es2020',
+        packages: 'external',
+        tsconfigRaw: { compilerOptions: {} },
+      })
+    ).outputFiles[0].text;
+  }
+  // Active sources and explicit bundle overrides must already be built.
+  const builtSource = source.replace('/broken_', '/');
+  return readFileSync(join(pluginDirectory, builtSource + '.js'), 'utf8');
+}
+
+// Exercise built bundles or disabled sources through V3, never the site/network.
 export async function fictionFixture(
   source,
   routes,
@@ -51,7 +75,7 @@ export async function fictionFixture(
       return result instanceof Response ? result.clone() : new Response(result);
     },
   });
-  const code = readFileSync(join(pluginDirectory, source + '.js'), 'utf8');
+  const code = await loadSource(source);
   const load = () =>
     api.load(id, code, id, true, {
       languageDirectory: source.split('/')[0],

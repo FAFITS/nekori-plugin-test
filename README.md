@@ -40,8 +40,13 @@ run only the local source fixtures after building:
 node --test scripts/test-v3-sources-ao3.mjs scripts/test-v3-sources-fanfiction.mjs scripts/test-v3-sources-hameln.mjs
 ```
 
+The FanFiction fixture also tests `broken_FanFiction` by bundling its TypeScript
+in memory, without enabling it or writing release artifacts. Active sources
+still require their built bundles; a missing bundle is an error.
+
 Set `NEKORI_TEST_PLUGIN_DIR` to another checkout's `.js/plugins` directory to
-run the FanFiction fixture against that checkout's built bundle.
+run the FanFiction fixture against that checkout's built bundle instead, even
+when the local source is disabled.
 
 `npm run test:webview` still exercises the Electron backend; it explicitly skips
 only the additional Template examples when the Template source is absent.
