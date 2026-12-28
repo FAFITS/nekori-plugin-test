@@ -1,7 +1,9 @@
 # Hameln / syosetu.org — Nekori V3
 
-ID `syosetu.org`, version `1.1.1`. Existing `/novel/ID/`,
+ID `syosetu.org`, version `1.2.0`. Existing `/novel/ID/`,
 `/novel/ID/N.html` and synthetic `/r18/novel/…` identities are retained.
+The plugin icon uses the official Hameln wordmark from Wikimedia Commons
+(`Hameln Logo.png`) on a white square, without upscaling a tiny favicon.
 
 - Popular/Latest, keyword and original-work filters, rankings and the homepage
   are supported. Keyword/original-work terms use the site's `word` expression.
@@ -16,8 +18,9 @@ ID `syosetu.org`, version `1.1.1`. Existing `/novel/ID/`,
 - Request spacing is owned by V3 `rateLimits`; changing
   `syosetuOrgRequestDelay` requires a source reload. Other existing setting keys
   are retained. The custom-cookie setting is masked as a password.
-- R18 opt-out blocks explicit adult paths and overrides the old age cookie for
-  each request without modifying shared persistent browser cookies.
+- R18 opt-out blocks explicit adult paths, hides R18 works from listings and
+  overrides the old age cookie for each request without modifying shared
+  persistent browser cookies. Chapters inherit the work's R18 flag.
 - Authored UI labels, options, messages and reader buttons use Japanese first,
   followed by English in parentheses: `キーワード (Keyword)`. Setting/filter
   keys, stored values, source identity and original work/chapter titles stay unchanged.
@@ -36,6 +39,8 @@ The interaction has a 90-second budget, or less if the host operation expires
 earlier. Cancellation closes the source WebView. The default is off so unattended
 checks do not unexpectedly prompt. A host without a WebView reports that missing
 capability. A WAF/IP denial may remain blocked even after opening a browser.
+`@nekori/webview` is needed only for this opt-in verification path; normal
+fetching, parsing and chapter checkpoints do not depend on it.
 
 Without successful verification, chapters return a V3 checkpoint with
 `noCache: true` and `noPrefetch: true`. Listings/details report the access failure.
