@@ -1,13 +1,12 @@
 # QBTR · 全本同人小说
 
-Nekori API V3 source for <https://qbtr.cc/> (`qbtr.cc`), version `1.0.0`.
+Nekori API V3 source for <https://qbtr.cc/> (`qbtr.cc`), version `1.0.2`.
 
 ## Routes and category behavior
 
 | Action / category | No keyword, page 1 | No keyword, page 2 |
 | --- | --- | --- |
 | Popular / Đang nổi | <https://qbtr.cc/hot/> | <https://qbtr.cc/hot/index_2.html> |
-| Latest / Mới nhất | <https://qbtr.cc/tongren/> | <https://qbtr.cc/tongren/index_2.html> |
 | Original Novels shelf | <https://qbtr.cc/changgui/> | <https://qbtr.cc/changgui/index_2.html> |
 | All (`category: '0'`) | <https://qbtr.cc/tongren/> (fallback) | <https://qbtr.cc/tongren/index_2.html> |
 | Fan Fiction (`category: '2'`) | <https://qbtr.cc/tongren/> | <https://qbtr.cc/tongren/index_2.html> |
@@ -36,12 +35,13 @@ The former label “empty search browses fan fiction by default” described the
 for all categories, and the plugin deliberately does not invent a merged feed.
 The UI now uses the shorter `分类 (Category)` label and identifies All as a
 keyword-search option. Existing category values and fallback behavior are kept.
-Latest means newly posted fan-fiction books in `/tongren/`, not new chapters
-or a combined timeline of both categories.
+The Latest shelf is omitted because its `/tongren/` feed is already available
+through the Fan Fiction category filter.
 
 ## Implementation
 
-- Popular: `/hot/`; Latest: `/tongren/`; Original Novels: `/changgui/`.
+- Popular: `/hot/`; Original Novels: `/changgui/`. Fan fiction is available
+  through the category filter, without a duplicate Latest shelf.
 - Keyword search submits the site's GBK-encoded POST form. Category filters
   apply on the server (`0`: all, `2`: fan fiction, `12`: original novels).
 - Without a keyword, category `12` browses original novels; the other choices

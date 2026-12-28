@@ -38,7 +38,7 @@ const popular = { type: 'popular' };
 const latest = { type: 'latest' };
 const custom = { type: 'custom', value: 'changgui' };
 const { AbortController, Request, Response, ReadableStream } = globalThis;
-const actions = [popular, latest, custom];
+const actions = [popular, custom];
 const path = '/tongren/42.html';
 const chapter = '/tongren/42/1.html';
 const utf8 = html =>
@@ -91,7 +91,7 @@ async function setup(routes, { persistCookies = false } = {}) {
     languageDirectory: 'chinese',
   });
   assert.equal(plugin.metadata.apiVersion, 3);
-  assert.equal(plugin.metadata.version, '1.0.1');
+  assert.equal(plugin.metadata.version, '1.0.2');
   assert.deepEqual(
     (await plugin.homepage()).map(action => action.type),
     actions.map(action => action.type),
@@ -104,6 +104,10 @@ test('QBTR: V3 homepage actions, direct browse pages and true final pages', asyn
     '/hot/': listing(
       card() + card() + card('https://other.test/tongren/9.html', 'Ad'),
       '<a href="/hot/index_2.html">下一页</a>',
+    ),
+    '/hot/index_2.html': listing(
+      card('/tongren/43.html'),
+      '<a href="/hot/">上一页</a>',
     ),
     '/tongren/index_30.html': listing(
       card(),
@@ -120,11 +124,28 @@ test('QBTR: V3 homepage actions, direct browse pages and true final pages', asyn
   assert.equal(page.items[0].title, '示例小说');
   assert.equal(page.items[0].cover, undefined);
   assert.equal(page.hasNextPage, true);
-  const last = await plugin.homepageAction({ action: latest, page: 30 });
+  const lastPopular = await plugin.homepageAction({ action: popular, page: 2 });
+  assert.equal(lastPopular.items[0].path, '/tongren/43.html');
+  assert.equal(lastPopular.hasNextPage, false);
+  const last = await plugin.search({
+    query: '',
+    page: 30,
+    filters: { category: '2' },
+  });
   assert.equal(last.hasNextPage, false);
   const originals = await plugin.homepageAction({ action: custom, page: 3 });
   assert.equal(originals.items[0].path, '/changgui/8.html');
-  assert.equal(requests[1].pathname, '/tongren/index_30.html');
+  assert.equal(requests[1].pathname, '/hot/index_2.html');
+  assert.equal(requests[2].pathname, '/tongren/index_30.html');
+});
+
+test('QBTR: Latest is absent and cannot fall through to another homepage route', async () => {
+  const { plugin, requests } = await setup({});
+  await assert.rejects(
+    plugin.homepageAction({ action: latest, page: 1 }),
+    /homepage does not declare selected action latest|unsupported homepage action/,
+  );
+  assert.equal(requests.length, 0);
 });
 
 test('QBTR: GB2312 is decoded without TextDecoder GBK support', async () => {
@@ -137,7 +158,7 @@ test('QBTR: GB2312 is decoded without TextDecoder GBK support', async () => {
       Buffer.concat([prefix, Buffer.from([0xbb, 0xf0, 0xd3, 0xb0]), suffix]),
     ),
   });
-  const page = await plugin.homepageAction({ action: latest, page: 1 });
+  const page = await plugin.search({ query: '', page: 1 });
   assert.equal(page.items[0].title, '火影');
 });
 
@@ -223,7 +244,7 @@ test('QBTR: no-results is empty, while server messages and changed markup fail',
     /搜索关键字最少为2个字符/,
   );
   await assert.rejects(
-    plugin.homepageAction({ action: latest, page: 1 }),
+    plugin.search({ query: '', page: 1 }),
     /listing was not found/,
   );
   await assert.rejects(
@@ -361,10 +382,7 @@ test('QBTR: HTTP, challenge, transport and empty chapter failures remain failure
     plugin.homepageAction({ action: popular, page: 1 }),
     /HTTP 429/,
   );
-  await assert.rejects(
-    plugin.homepageAction({ action: latest, page: 1 }),
-    /verification/,
-  );
+  await assert.rejects(plugin.search({ query: '', page: 1 }), /verification/);
   await assert.rejects(
     plugin.chapter({ work: path, path: chapter }),
     /content is empty/,
@@ -438,7 +456,7 @@ test('QBTR: homepage cards have fixed routes, unaffected by search category defa
   }
   assert.deepEqual(
     requests.map(url => url.pathname),
-    ['/hot/', '/tongren/', '/changgui/'],
+    ['/hot/', '/changgui/'],
   );
 });
 
@@ -486,12 +504,14 @@ test('QBTR: UTF-8 BOM and explicit UTF-8 headers remain readable alongside GB231
     ),
     '/tongren/': utf8(html),
   });
-  for (const action of [popular, latest]) {
-    assert.equal(
-      (await plugin.homepageAction({ action, page: 1 })).items[0].title,
-      '火影 & 全本',
-    );
-  }
+  assert.equal(
+    (await plugin.homepageAction({ action: popular, page: 1 })).items[0].title,
+    '火影 & 全本',
+  );
+  assert.equal(
+    (await plugin.search({ query: '', page: 1 })).items[0].title,
+    '火影 & 全本',
+  );
 });
 
 test('QBTR: legitimate Cloudflare telemetry is readable; explicit challenge headers still fail', async () => {
@@ -577,10 +597,7 @@ test('QBTR: response-body failures and empty HTTP 200 bodies remain errors', asy
     plugin.homepageAction({ action: popular, page: 1 }),
     /Body failed/,
   );
-  await assert.rejects(
-    plugin.homepageAction({ action: latest, page: 1 }),
-    /empty response/,
-  );
+  await assert.rejects(plugin.search({ query: '', page: 1 }), /empty response/);
 });
 
 test('QBTR: native cookie-backed S search can load page 2 after the five-second CMS cooldown', async () => {

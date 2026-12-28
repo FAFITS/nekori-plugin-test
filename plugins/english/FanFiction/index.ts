@@ -68,7 +68,7 @@ function suggestionLabel(option: Option): string {
   return option.label.replace(/^[^:]+:\s*/, '');
 }
 
-// The filter keeps stable labels/values; the site uses different numeric codes.
+// Stored filter values map to different server codes.
 const LENGTH_VALUES: Record<string, string> = {
   '1': '11',
   '2': '51',
@@ -198,7 +198,6 @@ async function fetchHtml(ctx: Context, path: string): Promise<string> {
   if (!isSourceUrl(url)) {
     throw new Error('FanFiction: invalid source URL.');
   }
-  // Prefer the desktop layout; listing parsing also accepts mobile responses.
   const userAgent = getUserAgent()
     .replace(/\([^)]*\bAndroid\b[^)]*\)/i, '(X11; Linux x86_64)')
     .replace(/ Mobile\b/i, '');
@@ -239,8 +238,7 @@ async function collectResults<T>(
   pages: Promise<T>[],
   signal: AbortSignal,
 ): Promise<T[]> {
-  // Consume all responses before the operation closes. Never cache a Promise
-  // using another operation's expiring ctx.fetch or cancellation signal.
+  // Settle every request before its operation scope closes.
   const settled = await Promise.allSettled(pages);
   if (signal.aborted) throw signal.reason ?? new Error('Cancelled');
   const values: T[] = [];
@@ -266,8 +264,6 @@ async function fetchSuggestionPage(
     const name = anchor.text().trim();
     const href = anchor.attr('href');
     if (!name || !href) return;
-    // Hermes hosts may not provide the browser's URL constructor. Do not
-    // silently discard every anchor when that global is unavailable.
     const value = normalizeFandomPath(href, true);
     if (!value) return;
     const isFandom =
@@ -343,7 +339,6 @@ async function getFilterSuggestions(
     const text = `${option.label} ${option.value}`;
     return matchScore(expression, text) > 0;
   };
-  // A category prefix avoids loading all nine indexes when one is sufficient.
   const categories = prefixRoute
     ? [[prefixRoute, FANDOM_CATEGORIES[prefixRoute]] as const]
     : Object.entries(FANDOM_CATEGORIES);
@@ -362,7 +357,6 @@ async function getFilterSuggestions(
   ).flat();
   if (!isCrossover) return catalog.filter(matches).slice(0, 20);
 
-  // Match each side independently so pair suggestions do not depend on order.
   const pairSeparator = /[&+]|\s+x\s+/i;
   const sides = [
     ...new Set(
@@ -376,8 +370,6 @@ async function getFilterSuggestions(
   ];
   if (!sides.length) return [];
 
-  // Crossover indexes link to fandom directories; each directory contains
-  // the actual pair/archive URLs, including FanFiction's numeric IDs.
   const seeds: Option[] = [];
   const seenSeeds = new Set<string>();
   for (const side of sides) {
@@ -409,7 +401,6 @@ async function getFilterSuggestions(
   const seen = new Set<string>();
   return pairs
     .filter(option => {
-      // The same pair can be linked in reverse order by the two directories.
       const ids = option.value.match(/\/(\d+)\/(\d+)\/$/);
       const key = ids ? ids.slice(1).sort().join(':') : option.value;
       const text = `${option.label} ${option.value}`;
@@ -563,9 +554,7 @@ async function resolveFandomPaths(
 }
 
 function paginationPath(path: string): string {
-  // Crossover pagers rewrite the slug with underscores. The two fandom IDs,
-  // not that display slug, identify the archive. Only official host aliases
-  // are stripped; unrelated origins must not match a local listing.
+  // Compare official host aliases and crossover IDs, not display slugs.
   return path
     .replace(/^(?:https?:)?\/\/(?:www\.|m\.)?fanfiction\.net(?=\/|$)/i, '')
     .replace(/\/[^/]+[-_]Crossovers(\/\d+\/\d+\/)$/i, '/crossovers$1')
@@ -598,8 +587,7 @@ async function fetchWorkPage(
     .toArray()
     .some(element => {
       try {
-        // Do not rely on URLSearchParams read methods or relative URL
-        // resolution: Android hosts may implement only a subset of those APIs.
+        // Android URLSearchParams implementations may lack read methods.
         const href = ($(element).attr('href') || '').trim().split('#')[0];
         const queryStart = href.indexOf('?');
         if (queryStart < 0) return false;
@@ -697,7 +685,6 @@ export default definePlugin(
 
     async search({ ctx, query, page, filters: selected }) {
       const keyword = query.trim();
-      // FanFiction requires keywords on /search/, so filter-only requests use browse.
       if (!keyword) {
         return browse(ctx, page, selected);
       }
