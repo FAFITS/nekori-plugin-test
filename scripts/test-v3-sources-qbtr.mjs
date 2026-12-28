@@ -1,14 +1,39 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
-import { URL, URLSearchParams } from 'node:url';
+import { fileURLToPath, URL, URLSearchParams } from 'node:url';
 import { init } from '@nekori/api';
+import { build } from 'esbuild';
 
 const require = createRequire(import.meta.url);
+// Exercise disabled sources too, without enabling them or publishing their assets.
+const activeSource = new URL(
+  '../plugins/chinese/QBTR/index.ts',
+  import.meta.url,
+);
+const entry = existsSync(activeSource)
+  ? activeSource
+  : new URL('../plugins/chinese/broken_QBTR/index.ts', import.meta.url);
+const localCode = process.env.NEKORI_TEST_PLUGIN_DIR
+  ? readFileSync(
+      join(process.env.NEKORI_TEST_PLUGIN_DIR, 'chinese/QBTR.js'),
+      'utf8',
+    )
+  : (
+      await build({
+        entryPoints: [fileURLToPath(entry)],
+        bundle: true,
+        write: false,
+        format: 'cjs',
+        target: 'es2020',
+        packages: 'external',
+        tsconfigRaw: { compilerOptions: {} },
+      })
+    ).outputFiles[0].text;
 const popular = { type: 'popular' };
 const latest = { type: 'latest' };
 const custom = { type: 'custom', value: 'changgui' };
@@ -62,20 +87,11 @@ async function setup(routes, { persistCookies = false } = {}) {
       return response;
     },
   });
-  const file = process.env.NEKORI_TEST_PLUGIN_DIR
-    ? join(process.env.NEKORI_TEST_PLUGIN_DIR, 'chinese/QBTR.js')
-    : new URL('../.js/plugins/chinese/QBTR.js', import.meta.url);
-  const plugin = await api.load(
-    'qbtr.cc',
-    readFileSync(file, 'utf8'),
-    'qbtr.cc',
-    true,
-    {
-      languageDirectory: 'chinese',
-    },
-  );
+  const plugin = await api.load('qbtr.cc', localCode, 'qbtr.cc', true, {
+    languageDirectory: 'chinese',
+  });
   assert.equal(plugin.metadata.apiVersion, 3);
-  assert.equal(plugin.metadata.version, '1.0.0');
+  assert.equal(plugin.metadata.version, '1.0.2');
   assert.deepEqual(
     (await plugin.homepage()).map(action => action.type),
     actions.map(action => action.type),
@@ -238,7 +254,7 @@ test('QBTR: flat details retain raw paths, section order and complete metadata',
   assert.deepEqual(details.authors, ['作者甲，作者乙']);
   assert.equal(details.summary, '第一行\n第二行 & 结尾');
   assert.deepEqual(details.genres, ['同人小说']);
-  assert.equal(details.status, 'Completed');
+  assert.equal(details.status, 'Unknown');
   assert.equal(details.layout, 'flat');
   assert.equal(details.totalPages, undefined);
   assert.deepEqual(
@@ -265,6 +281,24 @@ test('QBTR: missing details or chapter lists never become cached empty works', a
     plugin.details({ path: '/changgui/8.html' }),
     /work information was not found/,
   );
+});
+
+test('QBTR: both categories stay Unknown even with completion words or old dates', async () => {
+  const { plugin } = await setup({
+    '/tongren/42.html': utf8(
+      '<div class="book_info"><div class="infos"><h1>示例小说 (全本)</h1><div class="date"><span>作者：作者甲</span>日期：2020-01-01</div><p>完结收录，可能未完或停更。</p></div></div><div class="book_list"><a href="/tongren/42/1.html">第1节 大结局</a></div>',
+    ),
+    '/changgui/8.html': utf8(
+      '<div class="book_info"><div class="infos"><h1>示例小说</h1><p>故事尚未结束。</p></div></div><div class="book_list"><a href="/changgui/8/1.html">第1节</a></div>',
+    ),
+  });
+  for (const identity of ['/tongren/42.html', '/changgui/8.html']) {
+    const result = await plugin.details({ path: identity });
+    assert.equal(result.status, 'Unknown');
+    assert.equal(result.statusLabel, undefined);
+    assert.equal(result.path, identity);
+    assert.equal(result.chapters.length, 1);
+  }
 });
 
 test('QBTR: readable HTML is preserved without site scripts, ads or event handlers', async () => {

@@ -532,9 +532,9 @@ export default definePlugin(
     apiVersion: 3,
     id: 'qidian.com',
     name: 'Qidian',
-    version: '1.1.1',
+    version: '1.1.2',
     baseUrl: 'https://www.qidian.com',
-    assets: { icon: 'icon.svg' },
+    assets: { icon: 'icon.png' },
     renderHomepage: () => [
       { type: HomepageType.Popular },
       { type: HomepageType.Latest },

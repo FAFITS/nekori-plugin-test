@@ -59,6 +59,9 @@ or a combined timeline of both categories.
 - Details return the complete, oldest-first section list with `ChapterLayout.Flat`.
   The site's `第N节` sections can contain multiple original chapters; they are
   intentionally not split or renamed.
+- Work status is `Unknown`: the site does not expose a reliable per-work status
+  that distinguishes completed books from unfinished/dropped archives. Neither
+  “全本/完结” in titles/descriptions nor an old update date establishes completion.
 - The site's keyword-result cards currently have no cover images. Placeholder
   covers there are expected; the plugin does not fetch every work just for its cover.
 - GBK decoding/encoding is bundled for Android Hermes. The lookup table and
@@ -72,9 +75,16 @@ or a combined timeline of both categories.
 
 ## Verification
 
-Verification from the repository root, after building plugins:
+The fixture compiles QBTR in memory and also works when its folder is
+`broken_QBTR`; it does not enable or publish a disabled source. From the
+repository root:
 
 ```sh
 node --test scripts/test-v3-sources-qbtr.mjs
+```
+
+For a live check after building, only when QBTR is enabled:
+
+```sh
 npm run check:plugins -- --plugin qbtr.cc --query 火影 --novel /tongren/10343.html --chapter /tongren/10343/1.html
 ```
