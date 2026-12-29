@@ -14,14 +14,14 @@ export const latest = { type: 'latest' };
 
 const pluginDirectory =
   process.env.NEKORI_TEST_PLUGIN_DIR ??
-  fileURLToPath(new URL('../.js/plugins/', import.meta.url));
+  fileURLToPath(new URL('../../.js/plugins/', import.meta.url));
 
 async function loadSource(source) {
   if (
     source.split('/')[1].startsWith('broken_') &&
     !process.env.NEKORI_TEST_PLUGIN_DIR
   ) {
-    const entry = new URL(`../plugins/${source}/index.ts`, import.meta.url);
+    const entry = new URL(`../../plugins/${source}/index.ts`, import.meta.url);
     return (
       await build({
         entryPoints: [fileURLToPath(entry)],

@@ -39,7 +39,7 @@ async function setup(routes) {
   const plugin = await api.load(
     'archiveofourown',
     readFileSync(
-      new URL('../.js/plugins/english/ArchiveOfOurOwn.js', import.meta.url),
+      new URL('../../.js/plugins/english/ArchiveOfOurOwn.js', import.meta.url),
       'utf8',
     ),
     'archiveofourown',

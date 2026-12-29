@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
-import { fictionFixture, latest, popular } from './v3-fiction-fixture.mjs';
+import { fictionFixture, latest, popular } from './fiction-fixture.mjs';
 
 const { AbortController, Response } = globalThis;
 const { setTimeout, clearTimeout } = globalThis;

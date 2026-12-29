@@ -3,11 +3,11 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { URL, URLSearchParams } from 'node:url';
-import { fictionFixture, latest } from './v3-fiction-fixture.mjs';
+import { fictionFixture, latest } from './fiction-fixture.mjs';
 
 const { AbortController, Response } = globalThis;
 const source = existsSync(
-  new URL('../plugins/english/FanFiction/index.ts', import.meta.url),
+  new URL('../../plugins/english/FanFiction/index.ts', import.meta.url),
 )
   ? 'english/FanFiction'
   : 'english/broken_FanFiction';

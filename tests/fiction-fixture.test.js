@@ -16,10 +16,10 @@ import { fileURLToPath, URL } from 'node:url';
 test('fiction fixtures require active bundles and compile disabled sources only in memory', t => {
   const root = mkdtempSync(join(tmpdir(), 'nekori-fiction-fixture-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, 'scripts'));
+  mkdirSync(join(root, 'tests/sources'), { recursive: true });
   copyFileSync(
-    new URL('./v3-fiction-fixture.mjs', import.meta.url),
-    join(root, 'scripts/v3-fiction-fixture.mjs'),
+    new URL('./sources/fiction-fixture.mjs', import.meta.url),
+    join(root, 'tests/sources/fiction-fixture.mjs'),
   );
   symlinkSync(
     fileURLToPath(new URL('../node_modules', import.meta.url)),
@@ -37,7 +37,7 @@ test('fiction fixtures require active bundles and compile disabled sources only 
         import assert from 'node:assert/strict';
         import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
         import { build } from 'esbuild';
-        import { fictionFixture } from './scripts/v3-fiction-fixture.mjs';
+        import { fictionFixture } from './tests/sources/fiction-fixture.mjs';
 
         const source = name => \`
           import { definePlugin, HomepageType, NekoriEvents } from '@nekori/api/plugin';
@@ -83,7 +83,7 @@ test('fiction fixtures require active bundles and compile disabled sources only 
         assert.equal(existsSync('.dist'), false);
 
         process.env.NEKORI_TEST_PLUGIN_DIR = '.js/plugins';
-        const override = await import('./scripts/v3-fiction-fixture.mjs?override');
+        const override = await import('./tests/sources/fiction-fixture.mjs?override');
         const external = await override.fictionFixture('english/broken_FanFiction', {});
         assert.equal(external.plugin.metadata.name, 'Built bundle');
       `,

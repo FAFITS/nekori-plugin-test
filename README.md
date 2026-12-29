@@ -37,7 +37,7 @@ and the full-catalogue source suites, whose sources are not included here. To
 run only the local source fixtures after building:
 
 ```bash
-node --test scripts/test-v3-sources-ao3.mjs scripts/test-v3-sources-fanfiction.mjs scripts/test-v3-sources-hameln.mjs
+npm run test:sources
 ```
 
 The FanFiction fixture also tests `broken_FanFiction` by bundling its TypeScript
@@ -47,6 +47,31 @@ still require their built bundles; a missing bundle is an error.
 Set `NEKORI_TEST_PLUGIN_DIR` to another checkout's `.js/plugins` directory to
 run the FanFiction fixture against that checkout's built bundle instead, even
 when the local source is disabled.
+
+Shared files in `scripts/`, `src/`, `electron/`, `docs/` and root build
+configuration match con. The exception in `scripts/fixtures/webview-check.ts`
+keeps the WebView tests runnable when Template is absent. The test-only README,
+release commands, reduced issue catalogue and publish repository guard remain
+local; do not replace them with con's full-catalogue configuration.
+
+Local source regression tests live in `tests/sources/*.test.mjs`, not in
+`scripts/`. `test:sources` discovers these files automatically, including the QBTR
+suite for its disabled source; adding a plugin requires no new build/check
+script or hard-coded npm command entry. Add an optional source regression suite
+there when needed, and use `node --test tests/sources/<name>.test.mjs` for one
+suite. Shared fixture regression tests live in `tests/*.test.js` and run in both
+`test:release` and `test:checks`.
+
+Older commands in individual plugin READMEs map as follows; plugin files are
+left unchanged during tooling synchronization:
+
+| Previous command target | Current test file |
+| --- | --- |
+| `scripts/test-v3-sources-ao3.mjs` | `tests/sources/ao3.test.mjs` |
+| `scripts/test-v3-sources-fanfiction.mjs` | `tests/sources/fanfiction.test.mjs` |
+| `scripts/test-v3-sources-hameln.mjs` | `tests/sources/hameln.test.mjs` |
+| `scripts/test-v3-sources-qbtr.mjs` | `tests/sources/qbtr.test.mjs` |
+| `scripts/test-v3-sources-shuba69.mjs` | `tests/sources/shuba69.test.mjs` |
 
 `npm run test:webview` still exercises the Electron backend; it explicitly skips
 only the additional Template examples when the Template source is absent.
@@ -123,6 +148,7 @@ For local integration checks with Electron installed, run `npm run test:checks`
 | `build:manifest` | Read existing bundles; write `.dist/index.json` and `.dist/index.min.json`. |
 | `build:full` | Run `build:prepare` then `build:manifest`. |
 | `test:build` | Check discovery, catalogue, dev index, asset paths and output files against the build. |
+| `test:sources` | Discover and run all test-only `tests/sources/*.test.mjs` suites against built active sources or in-memory disabled sources. |
 
 `build:dev`, `dev` and `check:plugins` select `NEKORI_DEV_SUBSET=1`.
 This permits skipping entries missing the external V3 SDK import. It does not

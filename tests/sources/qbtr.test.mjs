@@ -12,12 +12,12 @@ import { build } from 'esbuild';
 const require = createRequire(import.meta.url);
 // Exercise disabled sources too, without enabling them or publishing their assets.
 const activeSource = new URL(
-  '../plugins/chinese/QBTR/index.ts',
+  '../../plugins/chinese/QBTR/index.ts',
   import.meta.url,
 );
 const entry = existsSync(activeSource)
   ? activeSource
-  : new URL('../plugins/chinese/broken_QBTR/index.ts', import.meta.url);
+  : new URL('../../plugins/chinese/broken_QBTR/index.ts', import.meta.url);
 const localCode = process.env.NEKORI_TEST_PLUGIN_DIR
   ? readFileSync(
       join(process.env.NEKORI_TEST_PLUGIN_DIR, 'chinese/QBTR.js'),

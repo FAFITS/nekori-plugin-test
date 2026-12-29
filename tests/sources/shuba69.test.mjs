@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const { AbortController, Request, Response } = globalThis;
 const { load } = require('cheerio');
 const code = readFileSync(
-  new URL('../.js/plugins/chinese/Shuba69.js', import.meta.url),
+  new URL('../../.js/plugins/chinese/Shuba69.js', import.meta.url),
   'utf8',
 );
 const base = 'https://69shuba.com';
