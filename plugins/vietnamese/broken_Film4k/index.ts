@@ -517,7 +517,7 @@ function buildLazyPlayerHtml(
 export default definePlugin(
   {
     apiVersion: 3,
-    id: 'film4k',
+    id: 'yuneko.film4k',
     name: 'Film4k',
     baseUrl: BASE_URL,
     hostPermissions: [
